@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePushNotifications } from './src/hooks/usePushNotifications';
 import { CiclosScreen } from './src/screens/CiclosScreen';
 import { ConfigScreen } from './src/screens/ConfigScreen';
@@ -17,6 +18,15 @@ const ABAS: { id: Aba; icone: string; rotulo: string }[] = [
 ];
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Raiz />
+    </SafeAreaProvider>
+  );
+}
+
+function Raiz() {
+  const insets = useSafeAreaInsets();
   const [host, setHost] = useState<string | null>(null);
   const [aba, setAba] = useState<Aba>('painel');
   // Mudar o host remonta as telas para que busquem os dados na nova API.
@@ -59,7 +69,8 @@ export default function App() {
         </View>
       </View>
 
-      <SafeAreaView style={styles.barra}>
+      {/* Padding inferior evita que as abas fiquem sob a barra de navegação do Android. */}
+      <View style={[styles.barra, { paddingBottom: insets.bottom }]}>
         <View style={styles.abas}>
           {ABAS.map((a) => (
             <Pressable key={a.id} style={styles.aba} onPress={() => setAba(a.id)}>
@@ -68,7 +79,7 @@ export default function App() {
             </Pressable>
           ))}
         </View>
-      </SafeAreaView>
+      </View>
       <StatusBar style={aba === 'painel' ? 'light' : 'dark'} />
     </View>
   );
