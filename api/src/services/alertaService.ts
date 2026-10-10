@@ -1,52 +1,85 @@
+import type { ResultSetHeader } from 'mysql2';
+import { pool } from '../config/db.js';
+import { ANTI_SPAM_HORAS, JANELA_AQUECIMENTO_DIAS, TEMP_COMBUSTAO_C } from '../config/regras.js';
+import { enviarPush } from '../utils/expoPush.js';
 import type { Leitura } from './leituraService.js';
 import { listarTokens } from './tokenService.js';
-import { enviarPush } from '../utils/expoPush.js';
 
 export type NivelAlerta = 'BAIXO' | 'MEDIO' | 'CRITICO';
+/** Cada tipo tem seu próprio relógio de anti-spam no ciclo. */
+export type TipoAlerta = 'TEMPERATURA' | 'AMONIA';
 
 export interface Alerta {
   codigo: string;
+  tipo: TipoAlerta;
   nivel: NivelAlerta;
   title: string;
   body: string;
+  /** Emergências furam o anti-spam e não consomem o intervalo dos demais alertas. */
+  ignoraAntiSpam?: boolean;
 }
 
-// Evita uma notificação a cada leitura enquanto a condição persiste.
-const INTERVALO_ENTRE_ALERTAS_MS = 30 * 60 * 1000;
-const ultimoEnvio = new Map<string, number>();
+export interface ContextoAvaliacao {
+  /** Tempo desde o fechamento da célula (início da fase ATIVA). */
+  segundosDesdeFechamento: number;
+}
+
+const SEGUNDOS_DIA = 24 * 60 * 60;
+
+// Nomes fixos (nunca vêm do usuário), por isso podem ser interpolados no SQL.
+const COLUNA_ANTI_SPAM: Record<TipoAlerta, string> = {
+  TEMPERATURA: 'ultimo_alerta_temperatura',
+  AMONIA: 'ultimo_alerta_amonia',
+};
 
 /** Regras técnicas (DS18B20 e MQ-135). Função pura: não acessa banco nem rede. */
-export function avaliarLeitura(l: Leitura): Alerta[] {
+export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
   const alertas: Alerta[] = [];
   const temp = l.temperatura_composteira;
   const gas = l.gas_amonia_raw;
+  const aquecida = ctx.segundosDesdeFechamento > JANELA_AQUECIMENTO_DIAS * SEGUNDOS_DIA;
 
-  if (temp < 40) {
+  if (temp > TEMP_COMBUSTAO_C) {
+    // Substitui o alerta de superaquecimento: é a mesma condição, só que mais grave.
     alertas.push({
-      codigo: 'TEMP_BAIXA',
-      nivel: 'BAIXO',
-      title: 'Temperatura Baixa',
-      body: 'A composteira esfriou (< 40°C). Verifique a umidade, adicione água se necessário ou revolva a leira para reativar as bactérias.',
-    });
-  } else if (temp >= 66 && temp <= 70) {
-    alertas.push({
-      codigo: 'TEMP_ELEVADA',
-      nivel: 'MEDIO',
-      title: 'Atenção: Temperatura Elevada',
-      body: 'A atividade bacteriana está muito alta. Monitore para evitar superaquecimento.',
+      codigo: 'TEMP_COMBUSTAO',
+      tipo: 'TEMPERATURA',
+      nivel: 'CRITICO',
+      ignoraAntiSpam: true,
+      title: 'Alerta Crítico: Combustão Espontânea!',
+      body: 'Risco de Combustão Espontânea! Desmonte a leira imediatamente e adicione água!',
     });
   } else if (temp > 70) {
     alertas.push({
       codigo: 'TEMP_CRITICA',
+      tipo: 'TEMPERATURA',
       nivel: 'CRITICO',
       title: 'Alerta Crítico: Superaquecimento!',
       body: 'Temperatura acima de 70°C! Revire a leira imediatamente para dissipar o calor, aerar e evitar a morte dos microrganismos.',
+    });
+  } else if (temp >= 66) {
+    alertas.push({
+      codigo: 'TEMP_ELEVADA',
+      tipo: 'TEMPERATURA',
+      nivel: 'MEDIO',
+      title: 'Atenção: Temperatura Elevada',
+      body: 'A atividade bacteriana está muito alta. Monitore para evitar superaquecimento.',
+    });
+  } else if (temp < 40 && aquecida) {
+    // Só depois da janela de aquecimento: logo após fechar, a leira ainda está subindo.
+    alertas.push({
+      codigo: 'TEMP_BAIXA',
+      tipo: 'TEMPERATURA',
+      nivel: 'BAIXO',
+      title: 'Temperatura Baixa',
+      body: 'A composteira esfriou (< 40°C). Verifique a umidade, adicione água se necessário ou revolva a leira para reativar as bactérias.',
     });
   }
 
   if (gas > 1800) {
     alertas.push({
       codigo: 'GAS_CRITICO',
+      tipo: 'AMONIA',
       nivel: 'CRITICO',
       title: 'Alerta Crítico: Decomposição Anaeróbica!',
       body: 'Alto nível de gases! A leira compactou. Revire completamente para oxigenar e incorpore mais serragem à mistura.',
@@ -54,6 +87,7 @@ export function avaliarLeitura(l: Leitura): Alerta[] {
   } else if (gas >= 1000) {
     alertas.push({
       codigo: 'GAS_MEDIO',
+      tipo: 'AMONIA',
       nivel: 'MEDIO',
       title: 'Atenção: Fuga de Amônia',
       body: 'Início de odores detectado. Adicione 10 a 15cm de serragem seca sobre a leira para reforçar o biofiltro.',
@@ -63,25 +97,50 @@ export function avaliarLeitura(l: Leitura): Alerta[] {
   return alertas;
 }
 
-/** Avalia a leitura e dispara os pushes pendentes. Chamar sem await (fire-and-forget). */
-export async function processarAlertas(leitura: Leitura): Promise<void> {
-  const agora = Date.now();
-  const pendentes = avaliarLeitura(leitura).filter(
-    (a) => agora - (ultimoEnvio.get(a.codigo) ?? 0) >= INTERVALO_ENTRE_ALERTAS_MS,
+/**
+ * Reserva, de forma atômica no banco, o direito de enviar um alerta deste tipo para o ciclo.
+ * Duas leituras simultâneas não disparam o mesmo alerta duas vezes: só uma consegue o UPDATE.
+ */
+async function reservarEnvio(cicloId: number, tipo: TipoAlerta): Promise<boolean> {
+  const coluna = COLUNA_ANTI_SPAM[tipo];
+  const [result] = await pool.execute<ResultSetHeader>(
+    `UPDATE ciclos_compostagem
+        SET ${coluna} = NOW()
+      WHERE id = ? AND status = 'ATIVA'
+        AND (${coluna} IS NULL OR ${coluna} <= NOW() - INTERVAL ${ANTI_SPAM_HORAS} HOUR)`,
+    [cicloId],
   );
-  if (pendentes.length === 0) return;
+  return result.affectedRows === 1;
+}
+
+/** Avalia a leitura de um ciclo ATIVA e dispara os pushes devidos. Chamar sem await (fire-and-forget). */
+export async function processarAlertas(
+  leitura: Leitura,
+  cicloId: number,
+  ctx: ContextoAvaliacao,
+): Promise<void> {
+  const alertas = avaliarLeitura(leitura, ctx);
+  if (alertas.length === 0) return;
 
   const tokens = await listarTokens();
-  for (const alerta of pendentes) {
-    ultimoEnvio.set(alerta.codigo, agora);
-    await enviarPush(tokens, {
-      title: alerta.title,
-      body: alerta.body,
-      data: {
-        nivel: alerta.nivel,
-        temperatura_composteira: leitura.temperatura_composteira,
-        gas_amonia_raw: leitura.gas_amonia_raw,
-      },
-    });
+  for (const alerta of alertas) {
+    try {
+      if (!alerta.ignoraAntiSpam && !(await reservarEnvio(cicloId, alerta.tipo))) continue;
+      await enviarPush(tokens, {
+        title: alerta.title,
+        body: alerta.body,
+        data: {
+          codigo: alerta.codigo,
+          nivel: alerta.nivel,
+          composteira_id: leitura.composteira_id,
+          ciclo_id: cicloId,
+          temperatura_composteira: leitura.temperatura_composteira,
+          gas_amonia_raw: leitura.gas_amonia_raw,
+        },
+      });
+    } catch (err) {
+      // Um alerta com falha não pode impedir os demais.
+      console.error(`Falha ao processar alerta ${alerta.codigo}:`, err);
+    }
   }
 }

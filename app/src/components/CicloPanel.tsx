@@ -122,6 +122,23 @@ export function CicloPanel({ ciclo, ocupado, onIniciar, onAdicionarAnimal, onFec
             </View>
           ) : null}
 
+          {ciclo.status === 'ATIVA' ? (
+            <View
+              style={[
+                styles.selo,
+                { backgroundColor: (ciclo.patogenosEliminados ? colors.normal : colors.medio) + '1F' },
+              ]}
+            >
+              <Text
+                style={[styles.seloTexto, { color: ciclo.patogenosEliminados ? colors.normal : colors.medio }]}
+              >
+                {ciclo.patogenosEliminados
+                  ? '✔ Patógenos eliminados (72 h acima de 55 °C)'
+                  : 'Eliminação de patógenos em andamento'}
+              </Text>
+            </View>
+          ) : null}
+
           {ciclo.status === 'ATIVA' && estimados ? (
             <View style={styles.progressoBloco}>
               <View style={styles.trilho}>
@@ -166,6 +183,8 @@ const styles = StyleSheet.create({
   metricas: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 28, rowGap: 10, marginTop: 14 },
   rotulo: { fontSize: 11, color: colors.textoSuave },
   metrica: { fontSize: 15, fontWeight: '700', color: colors.texto, marginTop: 2 },
+  selo: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, marginTop: 14 },
+  seloTexto: { fontSize: 12, fontWeight: '700' },
   progressoBloco: { marginTop: 16 },
   trilho: { height: 8, borderRadius: 4, backgroundColor: colors.fundo, overflow: 'hidden' },
   preenchimento: { height: 8, borderRadius: 4, backgroundColor: colors.primaria },

@@ -12,7 +12,7 @@ import type {
 
 const http = axios.create({ baseURL: API_BASE_URL, timeout: 10000 });
 
-/** Troca o endere�o da API em tempo de execu��o (tela de configura��es). */
+/** Troca o endereço da API em tempo de execução (tela de configurações). */
 export function definirBaseUrl(url: string) {
   http.defaults.baseURL = url;
 }
@@ -37,6 +37,7 @@ function paraCiclo(c: CicloResponse): Ciclo {
     totalAnimais: c.total_animais ?? 0,
     pesoTotalKg: c.peso_total_kg ?? 0,
     maiorPesoKg: c.maior_peso_kg ?? null,
+    patogenosEliminados: c.patogenos_eliminados ?? false,
   };
 }
 
@@ -86,8 +87,30 @@ export async function fecharCelula(): Promise<Ciclo> {
   return paraCiclo(data);
 }
 
-export async function iniciarMaturacao(): Promise<void> {
-  await http.post('/ciclos/maturacao');
+/** Dados de um bloqueio por prazo não atingido (HTTP 403 da API). */
+export interface PrazoNaoAtingido {
+  mensagem: string;
+  diasDecorridos: number;
+  diasEstimados: number | null;
+}
+
+/** Retorna os dados do bloqueio se a API recusou por prazo não atingido, ou null para outros erros. */
+export function lerPrazoNaoAtingido(err: unknown): PrazoNaoAtingido | null {
+  if (!axios.isAxiosError(err) || err.response?.status !== 403) return null;
+  const corpo = err.response.data as {
+    erro?: string;
+    detalhes?: { dias_decorridos?: number; dias_estimados?: number | null };
+  };
+  return {
+    mensagem: corpo.erro ?? 'O prazo de segurança não foi atingido.',
+    diasDecorridos: corpo.detalhes?.dias_decorridos ?? 0,
+    diasEstimados: corpo.detalhes?.dias_estimados ?? null,
+  };
+}
+
+/** `force: true` encerra antes do prazo de eliminação de patógenos (o usuário assume o risco). */
+export async function iniciarMaturacao(force = false): Promise<void> {
+  await http.post('/ciclos/maturacao', { force });
 }
 
 export async function buscarCiclos(): Promise<Ciclo[]> {

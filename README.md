@@ -43,9 +43,10 @@ O projeto é um workspace do pnpm (`api` e `app`), então esse comando instala o
 mysql -u root -p < api/sql/init.sql
 mysql -u root -p < api/sql/02_ciclos.sql
 mysql -u root -p < api/sql/03_quantidade_animais.sql
+mysql -u root -p < api/sql/04_multi_composteiras.sql
 ```
 
-O `03` adiciona a coluna `quantidade` (se voc� j� tinha rodado os dois primeiros, rode s� ele). Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem` e `eventos_animais`.
+Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes.
 
 ## 4. Rodar a API
 
@@ -68,22 +69,31 @@ A API sobe em `http://localhost:3000`. Teste rápido: `http://localhost:3000/api
 
 | Método | Rota | Descrição |
 |---|---|---|
-| POST | `/api/leituras` | Recebe a telemetria do ESP32 (valida faixas dos sensores) |
-| GET | `/api/leituras` | Últimas 20 leituras |
+| POST | `/api/leituras` | Recebe a telemetria do ESP32 (valida faixas e descarta leituras de falha do sensor) |
+| GET | `/api/leituras?limite=N&composteira_id=ID` | Últimas N leituras (padrão 20, máximo 200), opcionalmente de uma composteira |
 | POST | `/api/tokens` | Cadastra o token de push do celular |
-| GET | `/api/ciclos/atual` | Ciclo em andamento (404 se não houver) |
-| POST | `/api/ciclos` | Inicia um ciclo (ENCHIMENTO) |
-| POST | `/api/ciclos/animais` | Adiciona animais: `{"peso_estimado_kg": 150, "quantidade": 20}` (`quantidade` � opcional, padr�o 1) |
-| POST | `/api/ciclos/fechar` | Fecha a célula (ENCHIMENTO → ATIVA) |
-| POST | `/api/ciclos/maturacao` | Encerra a fase ativa (ATIVA → MATURACAO) |
+| GET | `/api/composteiras` | Lista as composteiras |
+| POST | `/api/composteiras` | Cadastra uma composteira: `{"nome": "Composteira 2"}` |
+| GET | `/api/composteiras/:id` | Dados de uma composteira |
+| GET | `/api/composteiras/:id/ciclos/atual` | Ciclo em andamento da composteira, com animais, peso e selo sanitário (404 se não houver) |
+| GET | `/api/composteiras/:id/ciclos` | Histórico de ciclos da composteira |
+| POST | `/api/composteiras/:id/ciclos` | Inicia um ciclo (ENCHIMENTO) |
+| POST | `/api/composteiras/:id/ciclos/animais` | Adiciona animais: `{"peso_estimado_kg": 150, "quantidade": 20}` (`quantidade` opcional, padrão 1) |
+| POST | `/api/composteiras/:id/ciclos/fechar` | Fecha a célula (ENCHIMENTO → ATIVA) |
+| POST | `/api/composteiras/:id/ciclos/maturacao` | Encerra a fase ativa (ATIVA → MATURACAO). Antes do prazo responde **403**; `{"force": true}` assume o risco |
+| GET | `/api/ciclos/:id/animais` | Lançamentos de animais de um ciclo |
+
+As rotas antigas `/api/ciclos`, `/api/ciclos/atual`, `/api/ciclos/animais`, `/api/ciclos/fechar` e `/api/ciclos/maturacao` continuam funcionando e apontam para a **composteira 1** (é o que o app usa hoje).
 
 Corpo esperado do ESP32 em `POST /api/leituras`:
 
 ```json
-{"temperatura_ambiente": 26.5, "umidade_ambiente": 60.1, "temperatura_composteira": 35.2, "gas_amonia_raw": 1240}
+{"composteira_id": 1, "temperatura_ambiente": 26.5, "umidade_ambiente": 60.1, "temperatura_composteira": 35.2, "gas_amonia_raw": 1240}
 ```
 
-Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 a 85, umidade 0 a 100, temperatura ambiente -10 a 60, gás 0 a 4095 (inteiro).
+`composteira_id` é opcional: sem ele a leitura vai para a composteira 1 (firmwares antigos).
+
+Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 a 125 °C, **exceto exatamente 85.00 e -127.00**, umidade 0 a 100, temperatura ambiente -10 a 60, gás 0 a 4095 (inteiro). O DS18B20 devolve 85.00 °C quando reinicia por queda de energia e -127.00 °C quando está desconectado, então essas leituras de falha são descartadas.
 
 ## 5. Rodar o app
 
@@ -207,17 +217,30 @@ Se tudo estiver certo, o celular recebe dois alertas (superaquecimento e decompo
 
 | Medida | Faixa | Nível |
 |---|---|---|
-| Temperatura da composteira | < 40 °C | Baixo |
+| Temperatura da composteira | < 40 °C, **só depois de 5 dias do fechamento** | Baixo |
 | | 66 a 70 °C | Médio |
 | | > 70 °C | Crítico |
+| | > 80 °C ("Risco de Combustão Espontânea") | Crítico, **ignora o anti-spam** |
 | Amônia (MQ-135) | 1000 a 1800 | Médio |
 | | > 1800 | Crítico |
 
-O mesmo alerta só é reenviado após 30 minutos. Entre 40 e 66 °C não há alerta.
+- **Anti-spam de 4 horas**, controlado no banco por ciclo (`ultimo_alerta_temperatura` e `ultimo_alerta_amonia`): sobrevive a reinício da API e vale por ciclo. Entre 40 e 66 °C não há alerta.
+- **Janela de aquecimento:** nos 5 primeiros dias depois de fechar a célula a leira ainda está esquentando, então "temperatura baixa" não é avaliada.
+- **Combustão (> 80 °C):** substitui o alerta de superaquecimento e é reenviado a cada leitura enquanto durar.
+
+### Selo sanitário e trava de maturação
+
+- **Selo `patogenos_eliminados`:** vira `true` quando a leira ficou **72 horas seguidas acima de 55 °C**. A janela precisa estar toda coberta por leituras, sem nenhuma abaixo de 55 °C e sem buracos de telemetria maiores que 60 minutos (ESP32 offline não prova que a temperatura se manteve). Depois de concedido, não é revertido.
+- **Trava na maturação:** só libera com `dias_decorridos >= dias_estimados_compostagem`. Antes disso a API responde **403** com "O tempo de eliminação de patógenos não foi atingido. Risco de contaminação."; o app oferece "Encerrar mesmo assim", que reenvia com `{"force": true}`.
+- Os dias estimados continuam pela fórmula da Embrapa: `7,42 × √(peso do maior animal)`.
+
+As constantes (4 h, 5 dias, 80 °C, 55 °C, 72 h, 60 min) ficam em `api/src/config/regras.ts`.
 
 ## 7. Problemas comuns
 
 - **App mostra "Não foi possível carregar as leituras":** confira o `API_IP`, se a API está rodando, se estão na mesma rede e se o firewall libera a porta 3000.
 - **Erro de conexão com o MySQL na API:** revise o `api/.env` e se os scripts SQL foram executados.
 - **Push não chega:** confira se está usando o development build (não o Expo Go), se o `google-services.json` e a credencial FCM foram configurados, e se há uma linha na tabela `dispositivos_alertas`.
+- **Encerrar a fase ativa retorna 403:** o prazo de eliminação de patógenos ainda não foi atingido. No app, escolha "Encerrar mesmo assim" se quiser assumir o risco.
+- **Leitura rejeitada com 400 e temperatura 85.00:** é o reset do DS18B20 por queda de energia. Verifique a alimentação do sensor.
 - **Adicionar animal retorna 409:** só é permitido com a célula em ENCHIMENTO. Com a célula ATIVA, adicionar zeraria a quarentena sanitária.

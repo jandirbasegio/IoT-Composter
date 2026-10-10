@@ -23,7 +23,7 @@ export function useLeituras() {
     carregar().finally(() => setLoading(false));
   }, [carregar]);
 
-  // Atualização automática para acompanhar a composteira sem puxar a tela.
+  // AtualizaÃ§Ã£o automÃ¡tica para acompanhar a composteira sem puxar a tela.
   useEffect(() => {
     const timer = setInterval(carregar, INTERVALO_MS);
     return () => clearInterval(timer);

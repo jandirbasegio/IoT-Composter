@@ -3,25 +3,69 @@ import type { Pool, PoolConnection } from 'mysql2/promise';
 import { pool } from '../config/db.js';
 import { RegraNegocioError } from '../errors.js';
 import type { Ciclo, CicloResumo, EventoAnimal } from '../types/ciclo.js';
+import {
+  MENSAGEM_PRAZO_NAO_ATINGIDO,
+  decidirMaturacao,
+  diasDecorridos,
+} from '../utils/regrasCiclo.js';
 
 type Executor = Pool | PoolConnection;
+
+/** Ciclo ATIVA com o tempo decorrido desde o fechamento, medido pelo relógio do banco. */
+export interface CicloAtivo {
+  ciclo: Ciclo;
+  segundosDesdeFechamento: number;
+}
 
 /** Fórmula da Embrapa: tempo (dias) = 7,42 * raiz(peso em kg), do maior animal da leira. */
 export function estimarDiasCompostagem(maiorPesoKg: number): number {
   return Math.ceil(7.42 * Math.sqrt(maiorPesoKg));
 }
 
-async function buscarCicloAtual(db: Executor, paraAtualizar = false): Promise<Ciclo | null> {
-  const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT * FROM ciclos_compostagem
-      WHERE status IN ('ENCHIMENTO', 'ATIVA')
-      ORDER BY id DESC LIMIT 1 ${paraAtualizar ? 'FOR UPDATE' : ''}`,
-  );
-  return (rows[0] as Ciclo | undefined) ?? null;
+/** Normaliza a linha do banco (booleano de TINYINT, sem a coluna gerada interna). */
+function paraCiclo(row: RowDataPacket): Ciclo {
+  const { composteira_em_aberto: _interna, segundos_desde_fechamento: _tempo, ...resto } = row;
+  return { ...resto, patogenos_eliminados: Boolean(row.patogenos_eliminados) } as Ciclo;
 }
 
-export function obterCicloAtual(): Promise<Ciclo | null> {
-  return buscarCicloAtual(pool);
+/** Trava a composteira para serializar operações de ciclo concorrentes sobre ela. */
+async function travarComposteira(conn: PoolConnection, composteiraId: number): Promise<void> {
+  const [rows] = await conn.execute<RowDataPacket[]>(
+    'SELECT id FROM composteiras WHERE id = ? FOR UPDATE',
+    [composteiraId],
+  );
+  if (!rows[0]) throw new RegraNegocioError(404, `Composteira ${composteiraId} não encontrada.`);
+}
+
+async function buscarCicloAberto(
+  db: Executor,
+  composteiraId: number,
+  paraAtualizar = false,
+): Promise<Ciclo | null> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT * FROM ciclos_compostagem
+      WHERE composteira_id = ? AND status IN ('ENCHIMENTO', 'ATIVA')
+      ORDER BY id DESC LIMIT 1 ${paraAtualizar ? 'FOR UPDATE' : ''}`,
+    [composteiraId],
+  );
+  return rows[0] ? paraCiclo(rows[0]) : null;
+}
+
+export function obterCicloAtual(composteiraId: number): Promise<Ciclo | null> {
+  return buscarCicloAberto(pool, composteiraId);
+}
+
+/** Ciclo ATIVA da composteira (se houver) com o tempo desde o fechamento. Usado pelas regras de alerta. */
+export async function obterCicloAtivo(composteiraId: number): Promise<CicloAtivo | null> {
+  const [rows] = await pool.execute<RowDataPacket[]>(
+    `SELECT *, TIMESTAMPDIFF(SECOND, data_fechamento, NOW()) AS segundos_desde_fechamento
+       FROM ciclos_compostagem
+      WHERE composteira_id = ? AND status = 'ATIVA' AND data_fechamento IS NOT NULL
+      ORDER BY id DESC LIMIT 1`,
+    [composteiraId],
+  );
+  if (!rows[0]) return null;
+  return { ciclo: paraCiclo(rows[0]), segundosDesdeFechamento: Number(rows[0].segundos_desde_fechamento) };
 }
 
 const SELECT_RESUMO = `
@@ -34,25 +78,30 @@ const SELECT_RESUMO = `
 
 function paraResumo(row: RowDataPacket): CicloResumo {
   return {
-    ...(row as Ciclo),
+    ...paraCiclo(row),
     total_animais: Number(row.total_animais),
     peso_total_kg: Number(row.peso_total_kg),
     maior_peso_kg: row.maior_peso_kg === null ? null : Number(row.maior_peso_kg),
   };
 }
 
-/** Ciclo em andamento com o total de animais, peso total e maior peso. */
-export async function obterCicloAtualResumo(): Promise<CicloResumo | null> {
+/** Ciclo em andamento da composteira com o total de animais, peso total e maior peso. */
+export async function obterCicloAtualResumo(composteiraId: number): Promise<CicloResumo | null> {
   const [rows] = await pool.query<RowDataPacket[]>(
-    `${SELECT_RESUMO} WHERE c.status IN ('ENCHIMENTO', 'ATIVA') GROUP BY c.id ORDER BY c.id DESC LIMIT 1`,
+    `${SELECT_RESUMO}
+      WHERE c.composteira_id = ? AND c.status IN ('ENCHIMENTO', 'ATIVA')
+      GROUP BY c.id ORDER BY c.id DESC LIMIT 1`,
+    [composteiraId],
   );
   return rows[0] ? paraResumo(rows[0]) : null;
 }
 
-/** Todos os ciclos (mais recentes primeiro) com o resumo dos animais. */
-export async function listarCiclos(): Promise<CicloResumo[]> {
+/** Ciclos (mais recentes primeiro) com o resumo dos animais; opcionalmente de uma composteira. */
+export async function listarCiclos(composteiraId?: number): Promise<CicloResumo[]> {
+  const filtro = composteiraId === undefined ? '' : 'WHERE c.composteira_id = ?';
   const [rows] = await pool.query<RowDataPacket[]>(
-    `${SELECT_RESUMO} GROUP BY c.id ORDER BY c.id DESC LIMIT 50`,
+    `${SELECT_RESUMO} ${filtro} GROUP BY c.id ORDER BY c.id DESC LIMIT 50`,
+    composteiraId === undefined ? [] : [composteiraId],
   );
   return rows.map(paraResumo);
 }
@@ -68,22 +117,18 @@ export async function listarAnimaisDoCiclo(cicloId: number): Promise<EventoAnima
   }));
 }
 
-export async function iniciarCiclo(): Promise<Ciclo> {
+/** Executa `trabalho` numa transação com a composteira travada; faz commit/rollback e libera a conexão. */
+async function emTransacao<T>(
+  composteiraId: number,
+  trabalho: (conn: PoolConnection) => Promise<T>,
+): Promise<T> {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    if (await buscarCicloAtual(conn, true)) {
-      throw new RegraNegocioError(409, 'Já existe um ciclo em andamento (ENCHIMENTO ou ATIVA).');
-    }
-    const [result] = await conn.execute<ResultSetHeader>(
-      `INSERT INTO ciclos_compostagem (status) VALUES ('ENCHIMENTO')`,
-    );
-    const [rows] = await conn.execute<RowDataPacket[]>(
-      'SELECT * FROM ciclos_compostagem WHERE id = ?',
-      [result.insertId],
-    );
+    await travarComposteira(conn, composteiraId);
+    const resultado = await trabalho(conn);
     await conn.commit();
-    return rows[0] as Ciclo;
+    return resultado;
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -92,15 +137,50 @@ export async function iniciarCiclo(): Promise<Ciclo> {
   }
 }
 
-export async function adicionarAnimal(
+async function lerCiclo(conn: PoolConnection, cicloId: number): Promise<Ciclo> {
+  const [rows] = await conn.execute<RowDataPacket[]>('SELECT * FROM ciclos_compostagem WHERE id = ?', [
+    cicloId,
+  ]);
+  return paraCiclo(rows[0] as RowDataPacket);
+}
+
+export async function iniciarCiclo(composteiraId: number): Promise<Ciclo> {
+  try {
+    return await emTransacao(composteiraId, async (conn) => {
+      const [comp] = await conn.execute<RowDataPacket[]>('SELECT status FROM composteiras WHERE id = ?', [
+        composteiraId,
+      ]);
+      if (comp[0]?.status !== 'ATIVA') {
+        throw new RegraNegocioError(409, `A composteira ${composteiraId} está inativa.`);
+      }
+      if (await buscarCicloAberto(conn, composteiraId, true)) {
+        throw new RegraNegocioError(
+          409,
+          'Já existe um ciclo em andamento (ENCHIMENTO ou ATIVA) nesta composteira.',
+        );
+      }
+      const [result] = await conn.execute<ResultSetHeader>(
+        `INSERT INTO ciclos_compostagem (composteira_id, status) VALUES (?, 'ENCHIMENTO')`,
+        [composteiraId],
+      );
+      return lerCiclo(conn, result.insertId);
+    });
+  } catch (err) {
+    // Rede de segurança: o índice único do banco barra dois ciclos abertos na mesma composteira.
+    if ((err as { code?: string }).code === 'ER_DUP_ENTRY') {
+      throw new RegraNegocioError(409, 'Já existe um ciclo em andamento nesta composteira.');
+    }
+    throw err;
+  }
+}
+
+export function adicionarAnimal(
+  composteiraId: number,
   pesoKg: number,
   quantidade = 1,
 ): Promise<{ evento: EventoAnimal; ciclo: Ciclo }> {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    const ciclo = await buscarCicloAtual(conn, true);
+  return emTransacao(composteiraId, async (conn) => {
+    const ciclo = await buscarCicloAberto(conn, composteiraId, true);
     if (!ciclo) {
       throw new RegraNegocioError(409, 'Nenhum ciclo em ENCHIMENTO. Inicie um ciclo primeiro.');
     }
@@ -122,75 +202,78 @@ export async function adicionarAnimal(
       [ciclo.id],
     );
     const dias = estimarDiasCompostagem(Number(maxRows[0]?.maior));
-    await conn.execute(
-      'UPDATE ciclos_compostagem SET dias_estimados_compostagem = ? WHERE id = ?',
-      [dias, ciclo.id],
-    );
+    await conn.execute('UPDATE ciclos_compostagem SET dias_estimados_compostagem = ? WHERE id = ?', [
+      dias,
+      ciclo.id,
+    ]);
 
-    const [eventoRows] = await conn.execute<RowDataPacket[]>(
-      'SELECT * FROM eventos_animais WHERE id = ?',
-      [result.insertId],
-    );
-    await conn.commit();
-
+    const [eventoRows] = await conn.execute<RowDataPacket[]>('SELECT * FROM eventos_animais WHERE id = ?', [
+      result.insertId,
+    ]);
     const evento = eventoRows[0] as EventoAnimal;
     return {
       evento: { ...evento, peso_estimado_kg: Number(evento.peso_estimado_kg) },
       ciclo: { ...ciclo, dias_estimados_compostagem: dias },
     };
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
-
-async function mudarStatus(
-  de: 'ENCHIMENTO' | 'ATIVA',
-  para: 'ATIVA' | 'MATURACAO',
-  extraSql = '',
-): Promise<Ciclo> {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const ciclo = await buscarCicloAtual(conn, true);
-    if (!ciclo || ciclo.status !== de) {
-      throw new RegraNegocioError(409, `Operação exige um ciclo com status ${de}.`);
-    }
-    if (de === 'ENCHIMENTO') {
-      const [rows] = await conn.execute<RowDataPacket[]>(
-        'SELECT COUNT(*) AS total FROM eventos_animais WHERE ciclo_id = ?',
-        [ciclo.id],
-      );
-      if (Number(rows[0]?.total) === 0) {
-        throw new RegraNegocioError(409, 'Adicione ao menos um animal antes de fechar a célula.');
-      }
-    }
-    await conn.execute(
-      `UPDATE ciclos_compostagem SET status = ?${extraSql} WHERE id = ?`,
-      [para, ciclo.id],
-    );
-    const [rows] = await conn.execute<RowDataPacket[]>(
-      'SELECT * FROM ciclos_compostagem WHERE id = ?',
-      [ciclo.id],
-    );
-    await conn.commit();
-    return rows[0] as Ciclo;
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
+  });
 }
 
 /** ENCHIMENTO -> ATIVA: inicia a contagem dos dias termofílicos (data_fechamento). */
-export function fecharCelula(): Promise<Ciclo> {
-  return mudarStatus('ENCHIMENTO', 'ATIVA', ', data_fechamento = CURRENT_TIMESTAMP');
+export function fecharCelula(composteiraId: number): Promise<Ciclo> {
+  return emTransacao(composteiraId, async (conn) => {
+    const ciclo = await buscarCicloAberto(conn, composteiraId, true);
+    if (!ciclo || ciclo.status !== 'ENCHIMENTO') {
+      throw new RegraNegocioError(409, 'Operação exige um ciclo com status ENCHIMENTO.');
+    }
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      'SELECT COUNT(*) AS total FROM eventos_animais WHERE ciclo_id = ?',
+      [ciclo.id],
+    );
+    if (Number(rows[0]?.total) === 0) {
+      throw new RegraNegocioError(409, 'Adicione ao menos um animal antes de fechar a célula.');
+    }
+    await conn.execute(
+      `UPDATE ciclos_compostagem SET status = 'ATIVA', data_fechamento = CURRENT_TIMESTAMP WHERE id = ?`,
+      [ciclo.id],
+    );
+    return lerCiclo(conn, ciclo.id);
+  });
 }
 
-/** ATIVA -> MATURACAO: encerra o ciclo e libera o início de um novo. */
-export function iniciarMaturacao(): Promise<Ciclo> {
-  return mudarStatus('ATIVA', 'MATURACAO');
+export interface ResultadoMaturacao {
+  ciclo: Ciclo;
+  /** true quando o ciclo foi encerrado antes do prazo por decisão do usuário (force). */
+  encerradoAntesDoPrazo: boolean;
+}
+
+/**
+ * ATIVA -> MATURACAO com trava de segurança: exige dias_decorridos >= dias_estimados.
+ * Antes do prazo responde 403, a menos que `force` seja true (o usuário assume o risco).
+ */
+export function iniciarMaturacao(composteiraId: number, force = false): Promise<ResultadoMaturacao> {
+  return emTransacao(composteiraId, async (conn) => {
+    const ciclo = await buscarCicloAberto(conn, composteiraId, true);
+    if (!ciclo || ciclo.status !== 'ATIVA') {
+      throw new RegraNegocioError(409, 'Operação exige um ciclo com status ATIVA.');
+    }
+
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      'SELECT TIMESTAMPDIFF(SECOND, data_fechamento, NOW()) AS segundos FROM ciclos_compostagem WHERE id = ?',
+      [ciclo.id],
+    );
+    const decorridos = diasDecorridos(Number(rows[0]?.segundos ?? 0));
+    const decisao = decidirMaturacao(decorridos, ciclo.dias_estimados_compostagem, force);
+
+    if (!decisao.permitido) {
+      throw new RegraNegocioError(403, MENSAGEM_PRAZO_NAO_ATINGIDO, {
+        dias_decorridos: decorridos,
+        dias_estimados: ciclo.dias_estimados_compostagem,
+        patogenos_eliminados: ciclo.patogenos_eliminados,
+        pode_forcar: true,
+      });
+    }
+
+    await conn.execute(`UPDATE ciclos_compostagem SET status = 'MATURACAO' WHERE id = ?`, [ciclo.id]);
+    return { ciclo: await lerCiclo(conn, ciclo.id), encerradoAntesDoPrazo: decisao.forcado };
+  });
 }

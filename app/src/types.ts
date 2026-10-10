@@ -31,10 +31,11 @@ export interface CicloResponse {
   data_inicio: string;
   data_fechamento: string | null;
   dias_estimados_compostagem: number | null;
-  // Resumo dos animais; ausente nas respostas de mutação (ex.: POST /ciclos/animais).
+  // Resumo dos animais; ausente nas respostas de mutaÃ§Ã£o (ex.: POST /ciclos/animais).
   total_animais?: number;
   peso_total_kg?: number;
   maior_peso_kg?: number | null;
+  patogenos_eliminados?: boolean;
 }
 
 export interface Ciclo {
@@ -46,6 +47,8 @@ export interface Ciclo {
   totalAnimais: number;
   pesoTotalKg: number;
   maiorPesoKg: number | null;
+  /** Selo sanitÃ¡rio: 72 h seguidas acima de 55 Â°C. */
+  patogenosEliminados: boolean;
 }
 
 export interface AnimalResponse {
@@ -56,7 +59,7 @@ export interface AnimalResponse {
   data_adicao: string;
 }
 
-/** Um lançamento: `quantidade` animais de aproximadamente `pesoKg` cada. */
+/** Um lanÃ§amento: `quantidade` animais de aproximadamente `pesoKg` cada. */
 export interface LancamentoAnimal {
   id: number;
   pesoKg: number;

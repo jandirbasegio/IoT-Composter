@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { RegraNegocioError } from '../errors.js';
+import { COMPOSTEIRA_PADRAO_ID } from '../config/regras.js';
 import {
   adicionarAnimal,
   fecharCelula,
@@ -9,33 +9,49 @@ import {
   listarCiclos,
   obterCicloAtualResumo,
 } from '../services/cicloService.js';
+import { tratarErro } from '../utils/http.js';
+import { lerId } from '../utils/parametros.js';
 
-function tratarErro(err: unknown, res: Response) {
-  if (err instanceof RegraNegocioError) {
-    return res.status(err.status).json({ erro: err.message });
+/**
+ * Composteira da requisição: `/composteiras/:composteiraId/...` usa o id da rota; as rotas
+ * antigas (`/ciclos/...`) continuam apontando para a composteira padrão.
+ */
+function composteiraDaRota(req: Request, res: Response): number | null {
+  const bruto = req.params.composteiraId;
+  if (bruto === undefined) return COMPOSTEIRA_PADRAO_ID;
+  const id = lerId(bruto);
+  if (id === null) {
+    res.status(400).json({ erro: 'composteiraId inválido' });
+    return null;
   }
-  console.error(err);
-  return res.status(500).json({ erro: 'Erro interno' });
+  return id;
 }
 
-export async function getCicloAtual(_req: Request, res: Response) {
+export async function getCicloAtual(req: Request, res: Response) {
+  const composteiraId = composteiraDaRota(req, res);
+  if (composteiraId === null) return;
   try {
-    const ciclo = await obterCicloAtualResumo();
+    const ciclo = await obterCicloAtualResumo(composteiraId);
     return ciclo ? res.json(ciclo) : res.status(404).json({ erro: 'Nenhum ciclo em andamento' });
   } catch (err) {
     return tratarErro(err, res);
   }
 }
 
-export async function postIniciarCiclo(_req: Request, res: Response) {
+export async function postIniciarCiclo(req: Request, res: Response) {
+  const composteiraId = composteiraDaRota(req, res);
+  if (composteiraId === null) return;
   try {
-    return res.status(201).json(await iniciarCiclo());
+    return res.status(201).json(await iniciarCiclo(composteiraId));
   } catch (err) {
     return tratarErro(err, res);
   }
 }
 
 export async function postAdicionarAnimal(req: Request, res: Response) {
+  const composteiraId = composteiraDaRota(req, res);
+  if (composteiraId === null) return;
+
   const peso = req.body?.peso_estimado_kg;
   if (typeof peso !== 'number' || !Number.isFinite(peso) || peso <= 0 || peso > 1000) {
     return res.status(400).json({ erro: 'peso_estimado_kg deve ser um número entre 0 e 1000' });
@@ -45,43 +61,59 @@ export async function postAdicionarAnimal(req: Request, res: Response) {
     return res.status(400).json({ erro: 'quantidade deve ser um inteiro entre 1 e 1000' });
   }
   try {
-    return res.status(201).json(await adicionarAnimal(peso, quantidade));
+    return res.status(201).json(await adicionarAnimal(composteiraId, peso, quantidade));
   } catch (err) {
     return tratarErro(err, res);
   }
 }
 
-export async function getCiclos(_req: Request, res: Response) {
+export async function postFecharCelula(req: Request, res: Response) {
+  const composteiraId = composteiraDaRota(req, res);
+  if (composteiraId === null) return;
   try {
-    return res.json(await listarCiclos());
+    return res.json(await fecharCelula(composteiraId));
+  } catch (err) {
+    return tratarErro(err, res);
+  }
+}
+
+export async function postIniciarMaturacao(req: Request, res: Response) {
+  const composteiraId = composteiraDaRota(req, res);
+  if (composteiraId === null) return;
+
+  const force = req.body?.force ?? false;
+  if (typeof force !== 'boolean') {
+    return res.status(400).json({ erro: 'force deve ser true ou false' });
+  }
+  try {
+    const { ciclo, encerradoAntesDoPrazo } = await iniciarMaturacao(composteiraId, force);
+    return res.json({ ...ciclo, encerrado_antes_do_prazo: encerradoAntesDoPrazo });
+  } catch (err) {
+    return tratarErro(err, res);
+  }
+}
+
+/** Histórico de ciclos: de uma composteira (rota aninhada, ou ?composteira_id=) ou de todas. */
+export async function getCiclos(req: Request, res: Response) {
+  let composteiraId: number | undefined;
+  const bruto = req.params.composteiraId ?? req.query.composteira_id;
+  if (bruto !== undefined) {
+    const id = lerId(bruto);
+    if (id === null) return res.status(400).json({ erro: 'composteira_id inválido' });
+    composteiraId = id;
+  }
+  try {
+    return res.json(await listarCiclos(composteiraId));
   } catch (err) {
     return tratarErro(err, res);
   }
 }
 
 export async function getAnimaisDoCiclo(req: Request, res: Response) {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 1) {
-    return res.status(400).json({ erro: 'id de ciclo inv�lido' });
-  }
+  const id = lerId(req.params.id);
+  if (id === null) return res.status(400).json({ erro: 'id de ciclo inválido' });
   try {
     return res.json(await listarAnimaisDoCiclo(id));
-  } catch (err) {
-    return tratarErro(err, res);
-  }
-}
-
-export async function postFecharCelula(_req: Request, res: Response) {
-  try {
-    return res.json(await fecharCelula());
-  } catch (err) {
-    return tratarErro(err, res);
-  }
-}
-
-export async function postIniciarMaturacao(_req: Request, res: Response) {
-  try {
-    return res.json(await iniciarMaturacao());
   } catch (err) {
     return tratarErro(err, res);
   }
