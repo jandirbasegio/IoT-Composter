@@ -49,7 +49,8 @@ export function useCiclo() {
     ocupado,
     recarregar,
     iniciar: () => executar(iniciarCiclo),
-    adicionar: (pesoKg: number) => executar(() => adicionarAnimal(pesoKg)),
+    adicionar: (pesoKg: number, quantidade: number) =>
+      executar(() => adicionarAnimal(pesoKg, quantidade)),
     fechar: () => executar(fecharCelula),
     maturar: () => executar(iniciarMaturacao),
   };

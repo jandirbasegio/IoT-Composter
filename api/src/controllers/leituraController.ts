@@ -26,9 +26,11 @@ export async function criarLeitura(req: Request, res: Response) {
   }
 }
 
-export async function listarLeituras(_req: Request, res: Response) {
+export async function listarLeituras(req: Request, res: Response) {
+  const pedido = Number(req.query.limite);
+  const limite = Number.isInteger(pedido) && pedido >= 1 ? Math.min(pedido, 200) : 20;
   try {
-    return res.json(await ultimasLeituras(20));
+    return res.json(await ultimasLeituras(limite));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ erro: 'Erro ao buscar leituras' });

@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, shadow } from '../theme';
 import type { Ciclo, StatusCiclo } from '../types';
+import { formatarData, formatarPeso, previsaoTermino, rotuloAnimais } from '../utils/formato';
 import { formatarDataHora } from '../utils/status';
 
 interface Props {
@@ -63,6 +64,7 @@ export function CicloPanel({ ciclo, ocupado, onIniciar, onAdicionarAnimal, onFec
   const info = ciclo ? ROTULOS[ciclo.status] : null;
   const decorridos = ciclo ? diasDecorridos(ciclo) : 0;
   const estimados = ciclo?.diasEstimados ?? null;
+  const previsao = ciclo ? previsaoTermino(ciclo.dataFechamento, ciclo.diasEstimados) : null;
   const progresso = estimados ? Math.min(1, decorridos / estimados) : 0;
 
   return (
@@ -89,6 +91,36 @@ export function CicloPanel({ ciclo, ocupado, onIniciar, onAdicionarAnimal, onFec
               <Text style={styles.metrica}>{estimados ? `${estimados} dias` : '—'}</Text>
             </View>
           </View>
+
+          <View style={styles.metricas}>
+            <View>
+              <Text style={styles.rotulo}>Animais</Text>
+              <Text style={styles.metrica}>{ciclo.totalAnimais ? rotuloAnimais(ciclo.totalAnimais) : '—'}</Text>
+            </View>
+            <View>
+              <Text style={styles.rotulo}>Peso total</Text>
+              <Text style={styles.metrica}>{ciclo.totalAnimais ? formatarPeso(ciclo.pesoTotalKg) : '—'}</Text>
+            </View>
+            <View>
+              <Text style={styles.rotulo}>Maior animal</Text>
+              <Text style={styles.metrica}>{ciclo.maiorPesoKg ? formatarPeso(ciclo.maiorPesoKg) : '—'}</Text>
+            </View>
+          </View>
+
+          {ciclo.dataFechamento ? (
+            <View style={styles.metricas}>
+              <View>
+                <Text style={styles.rotulo}>Fechamento</Text>
+                <Text style={styles.metrica}>{formatarDataHora(ciclo.dataFechamento)}</Text>
+              </View>
+              {previsao ? (
+                <View>
+                  <Text style={styles.rotulo}>Previsão de término</Text>
+                  <Text style={styles.metrica}>{formatarData(previsao)}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
 
           {ciclo.status === 'ATIVA' && estimados ? (
             <View style={styles.progressoBloco}>
@@ -131,7 +163,7 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   chipTexto: { fontSize: 12, fontWeight: '700' },
   descricao: { fontSize: 13, color: colors.textoSuave, marginTop: 8, lineHeight: 18 },
-  metricas: { flexDirection: 'row', gap: 32, marginTop: 14 },
+  metricas: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 28, rowGap: 10, marginTop: 14 },
   rotulo: { fontSize: 11, color: colors.textoSuave },
   metrica: { fontSize: 15, fontWeight: '700', color: colors.texto, marginTop: 2 },
   progressoBloco: { marginTop: 16 },

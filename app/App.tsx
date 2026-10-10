@@ -1,14 +1,90 @@
 import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { usePushNotifications } from './src/hooks/usePushNotifications';
+import { CiclosScreen } from './src/screens/CiclosScreen';
+import { ConfigScreen } from './src/screens/ConfigScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
+import { carregarHost } from './src/services/settings';
+import { colors } from './src/theme';
+
+type Aba = 'painel' | 'ciclos' | 'ajustes';
+
+const ABAS: { id: Aba; icone: string; rotulo: string }[] = [
+  { id: 'painel', icone: '📊', rotulo: 'Painel' },
+  { id: 'ciclos', icone: '🐖', rotulo: 'Ciclos' },
+  { id: 'ajustes', icone: '⚙️', rotulo: 'Ajustes' },
+];
 
 export default function App() {
-  usePushNotifications();
+  const [host, setHost] = useState<string | null>(null);
+  const [aba, setAba] = useState<Aba>('painel');
+  // Mudar o host remonta as telas para que busquem os dados na nova API.
+  const [versao, setVersao] = useState(0);
+
+  useEffect(() => {
+    carregarHost().then(setHost);
+  }, []);
+
+  // Só registra o token depois que o endereço salvo da API foi aplicado.
+  usePushNotifications(host !== null, versao);
+
+  if (host === null) {
+    return (
+      <View style={styles.centro}>
+        <ActivityIndicator size="large" color={colors.primaria} />
+      </View>
+    );
+  }
+
+  const esconder = (a: Aba) => (aba === a ? styles.visivel : styles.oculto);
 
   return (
-    <>
-      <DashboardScreen />
-      <StatusBar style="light" />
-    </>
+    <View style={styles.raiz}>
+      <View style={styles.telas} key={versao}>
+        <View style={esconder('painel')}>
+          <DashboardScreen />
+        </View>
+        <View style={esconder('ciclos')}>
+          <CiclosScreen ativa={aba === 'ciclos'} />
+        </View>
+        <View style={esconder('ajustes')}>
+          <ConfigScreen
+            host={host}
+            onAlterado={(h) => {
+              setHost(h);
+              setVersao((v) => v + 1);
+            }}
+          />
+        </View>
+      </View>
+
+      <SafeAreaView style={styles.barra}>
+        <View style={styles.abas}>
+          {ABAS.map((a) => (
+            <Pressable key={a.id} style={styles.aba} onPress={() => setAba(a.id)}>
+              <Text style={[styles.icone, aba !== a.id && styles.inativo]}>{a.icone}</Text>
+              <Text style={[styles.rotulo, aba === a.id && styles.rotuloAtivo]}>{a.rotulo}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </SafeAreaView>
+      <StatusBar style={aba === 'painel' ? 'light' : 'dark'} />
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  raiz: { flex: 1, backgroundColor: colors.fundo },
+  centro: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.fundo },
+  telas: { flex: 1 },
+  visivel: { flex: 1 },
+  oculto: { display: 'none' },
+  barra: { backgroundColor: colors.superficie, borderTopWidth: 1, borderTopColor: colors.borda },
+  abas: { flexDirection: 'row' },
+  aba: { flex: 1, alignItems: 'center', paddingVertical: 8 },
+  icone: { fontSize: 20 },
+  inativo: { opacity: 0.45 },
+  rotulo: { fontSize: 11, color: colors.textoSuave, marginTop: 2 },
+  rotuloAtivo: { color: colors.primariaEscura, fontWeight: '800' },
+});

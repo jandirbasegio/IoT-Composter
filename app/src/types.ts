@@ -31,6 +31,10 @@ export interface CicloResponse {
   data_inicio: string;
   data_fechamento: string | null;
   dias_estimados_compostagem: number | null;
+  // Resumo dos animais; ausente nas respostas de mutação (ex.: POST /ciclos/animais).
+  total_animais?: number;
+  peso_total_kg?: number;
+  maior_peso_kg?: number | null;
 }
 
 export interface Ciclo {
@@ -39,6 +43,25 @@ export interface Ciclo {
   dataInicio: Date;
   dataFechamento: Date | null;
   diasEstimados: number | null;
+  totalAnimais: number;
+  pesoTotalKg: number;
+  maiorPesoKg: number | null;
+}
+
+export interface AnimalResponse {
+  id: number;
+  ciclo_id: number;
+  peso_estimado_kg: string | number;
+  quantidade: number;
+  data_adicao: string;
+}
+
+/** Um lançamento: `quantidade` animais de aproximadamente `pesoKg` cada. */
+export interface LancamentoAnimal {
+  id: number;
+  pesoKg: number;
+  quantidade: number;
+  dataAdicao: Date;
 }
 
 export type NivelAlerta = 'NORMAL' | 'BAIXO' | 'MEDIO' | 'CRITICO';

@@ -1,3 +1,11 @@
 packages:
   - 'api'
   - 'app'
+
+# O EAS usa um pnpm mais novo, que falha a instalação quando um pacote tem script de build não aprovado.
+# O esbuild (dependência do tsx, usado só pela API) é o único nessa situação.
+onlyBuiltDependencies:
+  - esbuild
+allowBuilds:
+  esbuild: true
+strictDepBuilds: false

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { buscarLeituras } from '../services/api';
 import type { Leitura } from '../types';
 
+const INTERVALO_MS = 15000;
+
 export function useLeituras() {
   const [leituras, setLeituras] = useState<Leitura[]>([]);
   const [loading, setLoading] = useState(true);
@@ -19,6 +21,12 @@ export function useLeituras() {
 
   useEffect(() => {
     carregar().finally(() => setLoading(false));
+  }, [carregar]);
+
+  // Atualização automática para acompanhar a composteira sem puxar a tela.
+  useEffect(() => {
+    const timer = setInterval(carregar, INTERVALO_MS);
+    return () => clearInterval(timer);
   }, [carregar]);
 
   const atualizar = useCallback(async () => {

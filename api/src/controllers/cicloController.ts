@@ -5,7 +5,9 @@ import {
   fecharCelula,
   iniciarCiclo,
   iniciarMaturacao,
-  obterCicloAtual,
+  listarAnimaisDoCiclo,
+  listarCiclos,
+  obterCicloAtualResumo,
 } from '../services/cicloService.js';
 
 function tratarErro(err: unknown, res: Response) {
@@ -18,7 +20,7 @@ function tratarErro(err: unknown, res: Response) {
 
 export async function getCicloAtual(_req: Request, res: Response) {
   try {
-    const ciclo = await obterCicloAtual();
+    const ciclo = await obterCicloAtualResumo();
     return ciclo ? res.json(ciclo) : res.status(404).json({ erro: 'Nenhum ciclo em andamento' });
   } catch (err) {
     return tratarErro(err, res);
@@ -38,8 +40,32 @@ export async function postAdicionarAnimal(req: Request, res: Response) {
   if (typeof peso !== 'number' || !Number.isFinite(peso) || peso <= 0 || peso > 1000) {
     return res.status(400).json({ erro: 'peso_estimado_kg deve ser um n√∫mero entre 0 e 1000' });
   }
+  const quantidade = req.body?.quantidade ?? 1;
+  if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > 1000) {
+    return res.status(400).json({ erro: 'quantidade deve ser um inteiro entre 1 e 1000' });
+  }
   try {
-    return res.status(201).json(await adicionarAnimal(peso));
+    return res.status(201).json(await adicionarAnimal(peso, quantidade));
+  } catch (err) {
+    return tratarErro(err, res);
+  }
+}
+
+export async function getCiclos(_req: Request, res: Response) {
+  try {
+    return res.json(await listarCiclos());
+  } catch (err) {
+    return tratarErro(err, res);
+  }
+}
+
+export async function getAnimaisDoCiclo(req: Request, res: Response) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(400).json({ erro: 'id de ciclo inv·lido' });
+  }
+  try {
+    return res.json(await listarAnimaisDoCiclo(id));
   } catch (err) {
     return tratarErro(err, res);
   }

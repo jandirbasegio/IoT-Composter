@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import {
+  getAnimaisDoCiclo,
   getCicloAtual,
+  getCiclos,
   postAdicionarAnimal,
   postFecharCelula,
   postIniciarCiclo,
@@ -15,7 +17,9 @@ router.post('/leituras', criarLeitura);
 router.get('/leituras', listarLeituras);
 router.post('/tokens', registrarToken);
 
+router.get('/ciclos', getCiclos);
 router.get('/ciclos/atual', getCicloAtual);
+router.get('/ciclos/:id/animais', getAnimaisDoCiclo);
 router.post('/ciclos', postIniciarCiclo);
 router.post('/ciclos/animais', postAdicionarAnimal);
 router.post('/ciclos/fechar', postFecharCelula);

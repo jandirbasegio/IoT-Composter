@@ -12,6 +12,7 @@ import {
 import { AddAnimalModal } from '../components/AddAnimalModal';
 import { CicloPanel } from '../components/CicloPanel';
 import { DashboardCard } from '../components/DashboardCard';
+import { TendenciaChart } from '../components/TendenciaChart';
 import { HistoryList } from '../components/HistoryList';
 import { useCiclo } from '../hooks/useCiclo';
 import { useLeituras } from '../hooks/useLeituras';
@@ -23,6 +24,7 @@ export function DashboardScreen() {
   const ciclo = useCiclo();
   const [modalAnimal, setModalAnimal] = useState(false);
   const [ultima, ...anteriores] = leituras;
+  const cronologicas = [...leituras].reverse();
 
   const atualizarTudo = async () => {
     await Promise.all([atualizar(), ciclo.recarregar()]);
@@ -109,6 +111,19 @@ export function DashboardScreen() {
             />
           </View>
         ) : null}
+
+        <TendenciaChart
+          titulo="Temperatura da composteira"
+          valores={cronologicas.map((l) => l.temperaturaComposteira)}
+          unidade="°C"
+          formatar={(v) => v.toFixed(1)}
+          corDe={(v) => statusTemperatura(v).cor}
+        />
+        <TendenciaChart
+          titulo="Amônia (raw)"
+          valores={cronologicas.map((l) => l.gasAmoniaRaw)}
+          corDe={(v) => statusGas(v).cor}
+        />
       </View>
     </View>
   );
@@ -122,9 +137,9 @@ export function DashboardScreen() {
       <AddAnimalModal
         visivel={modalAnimal}
         onCancelar={() => setModalAnimal(false)}
-        onConfirmar={(peso) => {
+        onConfirmar={(peso, quantidade) => {
           setModalAnimal(false);
-          void ciclo.adicionar(peso);
+          void ciclo.adicionar(peso, quantidade);
         }}
       />
     </View>

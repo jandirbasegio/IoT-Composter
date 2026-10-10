@@ -53,8 +53,9 @@ async function obterExpoPushToken(): Promise<string | null> {
 }
 
 /** Pede permissão, obtém o Expo Push Token e o envia silenciosamente para a API. */
-export function usePushNotifications() {
+export function usePushNotifications(pronto: boolean, versao = 0) {
   useEffect(() => {
+    if (!pronto) return;
     (async () => {
       try {
         const token = await obterExpoPushToken();
@@ -63,5 +64,5 @@ export function usePushNotifications() {
         console.log('Falha ao registrar push token:', err);
       }
     })();
-  }, []);
+  }, [pronto, versao]);
 }

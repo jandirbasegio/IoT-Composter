@@ -42,9 +42,10 @@ O projeto √© um workspace do pnpm (`api` e `app`), ent√£o esse comando instala o
 ```bash
 mysql -u root -p < api/sql/init.sql
 mysql -u root -p < api/sql/02_ciclos.sql
+mysql -u root -p < api/sql/03_quantidade_animais.sql
 ```
 
-Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem` e `eventos_animais`.
+O `03` adiciona a coluna `quantidade` (se vocÍ j· tinha rodado os dois primeiros, rode sÛ ele). Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem` e `eventos_animais`.
 
 ## 4. Rodar a API
 
@@ -72,7 +73,7 @@ A API sobe em `http://localhost:3000`. Teste r√°pido: `http://localhost:3000/api
 | POST | `/api/tokens` | Cadastra o token de push do celular |
 | GET | `/api/ciclos/atual` | Ciclo em andamento (404 se n√£o houver) |
 | POST | `/api/ciclos` | Inicia um ciclo (ENCHIMENTO) |
-| POST | `/api/ciclos/animais` | Adiciona animal: `{"peso_estimado_kg": 120}` |
+| POST | `/api/ciclos/animais` | Adiciona animais: `{"peso_estimado_kg": 150, "quantidade": 20}` (`quantidade` È opcional, padr„o 1) |
 | POST | `/api/ciclos/fechar` | Fecha a c√©lula (ENCHIMENTO ‚Üí ATIVA) |
 | POST | `/api/ciclos/maturacao` | Encerra a fase ativa (ATIVA ‚Üí MATURACAO) |
 
@@ -87,7 +88,7 @@ Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 
 ## 5. Rodar o app
 
 1. Descubra o IP do PC na rede Wi-Fi (`ipconfig` no Windows, campo "Endere√ßo IPv4" do adaptador Wi-Fi).
-2. Em `app/src/config.ts`, ajuste `API_IP` para esse IP. Celular e PC precisam estar na **mesma rede**.
+2. Em `app/src/config.ts`, ajuste `API_IP` para esse IP (ou, depois, mude pela aba **Ajustes** do app, sem rebuild). Celular e PC precisam estar na **mesma rede**.
 3. Inicie o app:
 
 ```bash
