@@ -23,13 +23,17 @@ export interface RegistrarTokenPayload {
   token: string;
 }
 
-export type StatusCiclo = 'ENCHIMENTO' | 'ATIVA' | 'MATURACAO';
+export type StatusCiclo = 'ENCHIMENTO' | 'ATIVA' | 'MATURACAO' | 'CONCLUIDO';
 
 export interface CicloResponse {
   id: number;
   status: StatusCiclo;
   data_inicio: string;
   data_fechamento: string | null;
+  data_inicio_maturacao?: string | null;
+  data_conclusao?: string | null;
+  dias_estimados_maturacao?: number;
+  encerrado_antes_do_prazo?: boolean | null;
   dias_estimados_compostagem: number | null;
   // Resumo dos animais; ausente nas respostas de mutação (ex.: POST /ciclos/animais).
   total_animais?: number;
@@ -43,6 +47,12 @@ export interface Ciclo {
   status: StatusCiclo;
   dataInicio: Date;
   dataFechamento: Date | null;
+  dataInicioMaturacao: Date | null;
+  dataConclusao: Date | null;
+  /** Prazo mínimo da maturação (30 dias por padrão). */
+  diasEstimadosMaturacao: number;
+  /** Concluído com force antes do prazo (true), no prazo (false) ou sem registro (null). */
+  encerradoAntesDoPrazo: boolean | null;
   diasEstimados: number | null;
   totalAnimais: number;
   pesoTotalKg: number;

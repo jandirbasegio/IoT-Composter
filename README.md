@@ -44,9 +44,11 @@ mysql -u root -p < api/sql/init.sql
 mysql -u root -p < api/sql/02_ciclos.sql
 mysql -u root -p < api/sql/03_quantidade_animais.sql
 mysql -u root -p < api/sql/04_multi_composteiras.sql
+mysql -u root -p < api/sql/05_maturacao_concluido.sql
+mysql -u root -p < api/sql/06_encerramento_antecipado.sql
 ```
 
-Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes.
+Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`.
 
 ## 4. Rodar a API
 
@@ -80,10 +82,11 @@ A API sobe em `http://localhost:3000`. Teste rápido: `http://localhost:3000/api
 | POST | `/api/composteiras/:id/ciclos` | Inicia um ciclo (ENCHIMENTO) |
 | POST | `/api/composteiras/:id/ciclos/animais` | Adiciona animais: `{"peso_estimado_kg": 150, "quantidade": 20}` (`quantidade` opcional, padrão 1) |
 | POST | `/api/composteiras/:id/ciclos/fechar` | Fecha a célula (ENCHIMENTO → ATIVA) |
-| POST | `/api/composteiras/:id/ciclos/maturacao` | Encerra a fase ativa (ATIVA → MATURACAO). Antes do prazo responde **403**; `{"force": true}` assume o risco |
+| POST | `/api/composteiras/:id/ciclos/maturacao` | Encerra a fase ativa (ATIVA → MATURACAO). Antes do prazo responde **403**; `{"force": true}` assume o risco. Aceita `{"dias_estimados_maturacao": 45}` (inteiro de 1 a 365, opcional; sem ele, 30 dias) |
+| POST | `/api/composteiras/:id/ciclos/esvaziar` | Esvazia a célula (MATURACAO → CONCLUIDO) e libera a composteira. Antes de 30 dias de maturação responde **403**; `{"force": true}` conclui com aviso |
 | GET | `/api/ciclos/:id/animais` | Lançamentos de animais de um ciclo |
 
-As rotas antigas `/api/ciclos`, `/api/ciclos/atual`, `/api/ciclos/animais`, `/api/ciclos/fechar` e `/api/ciclos/maturacao` continuam funcionando e apontam para a **composteira 1** (é o que o app usa hoje).
+As rotas antigas `/api/ciclos`, `/api/ciclos/atual`, `/api/ciclos/animais`, `/api/ciclos/fechar`, `/api/ciclos/maturacao` e `/api/ciclos/esvaziar` continuam funcionando e apontam para a **composteira 1** (é o que o app usa hoje).
 
 Corpo esperado do ESP32 em `POST /api/leituras`:
 
@@ -218,29 +221,48 @@ Se tudo estiver certo, o celular recebe dois alertas (superaquecimento e decompo
 | Medida | Faixa | Nível |
 |---|---|---|
 | Temperatura da composteira | < 40 °C, **só depois de 5 dias do fechamento** | Baixo |
-| | 66 a 70 °C | Médio |
+| | > 65 a 70 °C | Médio |
 | | > 70 °C | Crítico |
 | | > 80 °C ("Risco de Combustão Espontânea") | Crítico, **ignora o anti-spam** |
 | Amônia (MQ-135) | 1000 a 1800 | Médio |
 | | > 1800 | Crítico |
 
-- **Anti-spam de 4 horas**, controlado no banco por ciclo (`ultimo_alerta_temperatura` e `ultimo_alerta_amonia`): sobrevive a reinício da API e vale por ciclo. Entre 40 e 66 °C não há alerta.
+- **Anti-spam de 4 horas**, controlado no banco por ciclo (`ultimo_alerta_temperatura` e `ultimo_alerta_amonia`): sobrevive a reinício da API e vale por ciclo. Entre 40 e 65 °C não há alerta.
 - **Janela de aquecimento:** nos 5 primeiros dias depois de fechar a célula a leira ainda está esquentando, então "temperatura baixa" não é avaliada.
 - **Combustão (> 80 °C):** substitui o alerta de superaquecimento e é reenviado a cada leitura enquanto durar.
 
-### Selo sanitário e trava de maturação
+### Máquina de estados do ciclo
 
-- **Selo `patogenos_eliminados`:** vira `true` quando a leira ficou **72 horas seguidas acima de 55 °C**. A janela precisa estar toda coberta por leituras, sem nenhuma abaixo de 55 °C e sem buracos de telemetria maiores que 60 minutos (ESP32 offline não prova que a temperatura se manteve). Depois de concedido, não é revertido.
-- **Trava na maturação:** só libera com `dias_decorridos >= dias_estimados_compostagem`. Antes disso a API responde **403** com "O tempo de eliminação de patógenos não foi atingido. Risco de contaminação."; o app oferece "Encerrar mesmo assim", que reenvia com `{"force": true}`.
-- Os dias estimados continuam pela fórmula da Embrapa: `7,42 × √(peso do maior animal)`.
+```
+ENCHIMENTO ──fechar──▶ ATIVA ──maturacao──▶ MATURACAO ──esvaziar──▶ CONCLUIDO
+ (animais)      (célula     (alertas da      (30 dias, alerta de      (composteira
+                 fechada)    fase ativa)      reativação)              livre)
+```
 
-As constantes (4 h, 5 dias, 80 °C, 55 °C, 72 h, 60 min) ficam em `api/src/config/regras.ts`.
+A composteira fica **ocupada** em `ENCHIMENTO`, `ATIVA` e `MATURACAO`. Só volta a ficar livre para um novo ciclo quando o ciclo vira `CONCLUIDO`. Isso é garantido pelo banco (índice único) e aparece em `GET /api/composteiras` (`ocupada`, `ciclo_aberto_id`, `ciclo_aberto_status`).
+
+### Selo sanitário e travas de prazo
+
+- **Selo `patogenos_eliminados`:** vira `true` quando a leira ficou **72 horas seguidas acima de 55 °C**. A janela precisa estar toda coberta por leituras, sem nenhuma abaixo de 55 °C e sem buracos de telemetria maiores que 60 minutos (ESP32 offline não prova que a temperatura se manteve). Depois de concedido, não é revertido. Só é avaliado na fase ATIVA.
+- **ATIVA → MATURACAO:** só libera com `dias_decorridos >= dias_estimados_compostagem`. Antes disso a API responde **403** com "O tempo de eliminação de patógenos não foi atingido. Risco de contaminação."; o app oferece "Encerrar mesmo assim", que reenvia com `{"force": true}`. Ao entrar em maturação grava `data_inicio_maturacao` e o prazo da cura (`dias_estimados_maturacao`), que o produtor informa nesse momento (padrão 30).
+- **MATURACAO → CONCLUIDO (esvaziar):** só libera com `dias na maturação >= dias_estimados_maturacao` (o prazo informado ao iniciar a maturação, 30 por padrão). Antes disso responde **403**; `{"force": true}` conclui e devolve `encerrado_antes_do_prazo: true` com um aviso. Grava `data_conclusao` e `encerrado_antes_do_prazo` (`true` se foi forçado, `false` se cumpriu o prazo, `null` em ciclos anteriores ao registro). O app usa esse campo para avisar, no ciclo concluído, que o composto pode não ser seguro.
+- Os dias estimados da fase ativa continuam pela fórmula da Embrapa: `7,42 × √(peso do maior animal)`.
+
+### Alertas na fase MATURACAO
+
+- As regras de **temperatura da fase ATIVA** (baixa, elevada, crítica) **não valem**.
+- **Combustão (> 80 °C) é global:** vale também na maturação, sobrescreve a regra de reativação e ignora o anti-spam.
+- Nova regra: se `temperatura_composteira` estiver **15 °C ou mais** acima de `temperatura_ambiente` (DHT22), envia "Atenção: Composto Reativado" — "A leira em maturação voltou a aquecer. O processo de decomposição ainda não terminou." Sujeito ao anti-spam de 4 horas.
+- As regras de **amônia** continuam valendo (leira compactada ou encharcada pode gerar gases).
+
+As constantes (4 h, 5 dias, 80 °C, 55 °C, 72 h, 60 min, 15 °C, 30 dias) ficam em `api/src/config/regras.ts`.
 
 ## 7. Problemas comuns
 
 - **App mostra "Não foi possível carregar as leituras":** confira o `API_IP`, se a API está rodando, se estão na mesma rede e se o firewall libera a porta 3000.
 - **Erro de conexão com o MySQL na API:** revise o `api/.env` e se os scripts SQL foram executados.
 - **Push não chega:** confira se está usando o development build (não o Expo Go), se o `google-services.json` e a credencial FCM foram configurados, e se há uma linha na tabela `dispositivos_alertas`.
-- **Encerrar a fase ativa retorna 403:** o prazo de eliminação de patógenos ainda não foi atingido. No app, escolha "Encerrar mesmo assim" se quiser assumir o risco.
+- **Encerrar a fase ativa ou esvaziar a célula retorna 403:** o prazo (patógenos ou 30 dias de maturação) ainda não foi atingido. No app, escolha "Encerrar mesmo assim" se quiser assumir o risco.
+- **Iniciar ciclo retorna 409:** a composteira ainda está ocupada (ENCHIMENTO, ATIVA ou MATURACAO). Esvazie a célula primeiro.
 - **Leitura rejeitada com 400 e temperatura 85.00:** é o reset do DS18B20 por queda de energia. Verifique a alimentação do sensor.
 - **Adicionar animal retorna 409:** só é permitido com a célula em ENCHIMENTO. Com a célula ATIVA, adicionar zeraria a quarentena sanitária.

@@ -1,7 +1,8 @@
 import type { Request, Response } from 'express';
-import { COMPOSTEIRA_PADRAO_ID } from '../config/regras.js';
+import { COMPOSTEIRA_PADRAO_ID, MATURACAO_DIAS_MAX, MATURACAO_DIAS_MIN } from '../config/regras.js';
 import {
   adicionarAnimal,
+  esvaziarCelula,
   fecharCelula,
   iniciarCiclo,
   iniciarMaturacao,
@@ -85,9 +86,42 @@ export async function postIniciarMaturacao(req: Request, res: Response) {
   if (typeof force !== 'boolean') {
     return res.status(400).json({ erro: 'force deve ser true ou false' });
   }
+  // Opcional: o produtor define o prazo da cura. Sem ele, o ciclo mantém o padrão (30 dias).
+  const dias = req.body?.dias_estimados_maturacao;
+  if (
+    dias !== undefined &&
+    (!Number.isInteger(dias) || dias < MATURACAO_DIAS_MIN || dias > MATURACAO_DIAS_MAX)
+  ) {
+    return res.status(400).json({
+      erro: `dias_estimados_maturacao deve ser um inteiro entre ${MATURACAO_DIAS_MIN} e ${MATURACAO_DIAS_MAX}`,
+    });
+  }
   try {
-    const { ciclo, encerradoAntesDoPrazo } = await iniciarMaturacao(composteiraId, force);
+    const { ciclo, encerradoAntesDoPrazo } = await iniciarMaturacao(composteiraId, force, dias);
     return res.json({ ...ciclo, encerrado_antes_do_prazo: encerradoAntesDoPrazo });
+  } catch (err) {
+    return tratarErro(err, res);
+  }
+}
+
+/** MATURACAO -> CONCLUIDO. Antes do prazo responde 403; `force: true` assume o risco. */
+export async function postEsvaziarCelula(req: Request, res: Response) {
+  const composteiraId = composteiraDaRota(req, res);
+  if (composteiraId === null) return;
+
+  const force = req.body?.force ?? false;
+  if (typeof force !== 'boolean') {
+    return res.status(400).json({ erro: 'force deve ser true ou false' });
+  }
+  try {
+    const { ciclo, encerradoAntesDoPrazo } = await esvaziarCelula(composteiraId, force);
+    return res.json({
+      ...ciclo,
+      encerrado_antes_do_prazo: encerradoAntesDoPrazo,
+      ...(encerradoAntesDoPrazo
+        ? { aviso: 'Ciclo concluído antes do período mínimo de maturação. O composto pode não estar estabilizado.' }
+        : {}),
+    });
   } catch (err) {
     return tratarErro(err, res);
   }

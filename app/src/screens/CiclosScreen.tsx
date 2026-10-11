@@ -11,6 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { FaseInfo } from '../components/FaseInfo';
 import { buscarAnimaisDoCiclo, buscarCiclos, mensagemDeErro } from '../services/api';
 import { colors, shadow } from '../theme';
 import type { Ciclo, LancamentoAnimal, StatusCiclo } from '../types';
@@ -21,11 +22,13 @@ const COR_STATUS: Record<StatusCiclo, string> = {
   ENCHIMENTO: colors.baixo,
   ATIVA: colors.normal,
   MATURACAO: colors.medio,
+  CONCLUIDO: colors.textoSuave,
 };
 const ROTULO_STATUS: Record<StatusCiclo, string> = {
   ENCHIMENTO: 'Enchimento',
   ATIVA: 'Ativa',
   MATURACAO: 'Maturação',
+  CONCLUIDO: 'Concluído',
 };
 
 function CicloItem({ ciclo }: { ciclo: Ciclo }) {
@@ -51,8 +54,16 @@ function CicloItem({ ciclo }: { ciclo: Ciclo }) {
     <Pressable style={styles.card} onPress={alternar}>
       <View style={styles.topo}>
         <Text style={styles.titulo}>Ciclo #{ciclo.id}</Text>
-        <View style={[styles.chip, { backgroundColor: cor + '1F' }]}>
-          <Text style={[styles.chipTexto, { color: cor }]}>{ROTULO_STATUS[ciclo.status]}</Text>
+        <View style={styles.status}>
+          <View style={[styles.chip, { backgroundColor: cor + '1F' }]}>
+            <Text style={[styles.chipTexto, { color: cor }]}>{ROTULO_STATUS[ciclo.status]}</Text>
+          </View>
+          <FaseInfo
+            status={ciclo.status}
+            cor={cor}
+            diasMaturacao={ciclo.diasEstimadosMaturacao}
+            encerradoAntesDoPrazo={ciclo.encerradoAntesDoPrazo}
+          />
         </View>
       </View>
       <Text style={styles.linha}>Início: {formatarDataHora(ciclo.dataInicio)}</Text>
@@ -152,6 +163,7 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.superficie, borderRadius: 20, padding: 16, ...shadow },
   topo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   titulo: { fontSize: 16, fontWeight: '800', color: colors.texto },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   chipTexto: { fontSize: 12, fontWeight: '700' },
   linha: { fontSize: 13, color: colors.textoSuave, marginTop: 6 },

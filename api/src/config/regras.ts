@@ -10,6 +10,15 @@ export const JANELA_AQUECIMENTO_DIAS = 5;
 /** Acima disto há risco de combustão espontânea (alerta crítico, ignora o anti-spam). */
 export const TEMP_COMBUSTAO_C = 80;
 
+// --- Maturação -----------------------------------------------------------------
+/** Prazo padrão da maturação (a coluna dias_estimados_maturacao nasce com este valor). */
+export const MATURACAO_DIAS_PADRAO = 30;
+/** Limites aceitos para o prazo de maturação informado pelo produtor. */
+export const MATURACAO_DIAS_MIN = 1;
+export const MATURACAO_DIAS_MAX = 365;
+/** Em maturação, composteira este tanto de °C acima do ambiente indica que a leira reativou. */
+export const MATURACAO_DELTA_REATIVACAO_C = 15;
+
 // --- Selo sanitário (eliminação de patógenos) --------------------------------
 export const PATOGENOS_TEMP_MIN_C = 55;
 export const PATOGENOS_JANELA_HORAS = 72;

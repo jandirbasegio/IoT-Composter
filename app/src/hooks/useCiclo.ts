@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import {
   adicionarAnimal,
   buscarCicloAtual,
+  esvaziarCelula,
   fecharCelula,
   iniciarCiclo,
   iniciarMaturacao,
@@ -46,36 +47,49 @@ export function useCiclo() {
   );
 
   /**
-   * Encerra a fase ativa. Antes do prazo de eliminação de patógenos a API recusa (403); o usuário
-   * pode então assumir o risco e encerrar mesmo assim (force).
+   * Executa uma ação protegida por prazo. A API recusa (403) antes do prazo; o usuário pode então
+   * assumir o risco e repetir com force.
    */
-  const maturar = useCallback(async () => {
-    const tentar = async (force: boolean): Promise<void> => {
-      setOcupado(true);
-      try {
-        await iniciarMaturacao(force);
-        await recarregar();
-      } catch (err) {
-        const prazo = lerPrazoNaoAtingido(err);
-        if (prazo) {
-          const progresso = prazo.diasEstimados
-            ? `
-
-Decorridos: ${prazo.diasDecorridos} de ${prazo.diasEstimados} dias.`
-            : '';
-          Alert.alert('Prazo de segurança não atingido', `${prazo.mensagem}${progresso}`, [
-            { text: 'Cancelar', style: 'cancel' },
-            { text: 'Encerrar mesmo assim', style: 'destructive', onPress: () => void tentar(true) },
-          ]);
-        } else {
-          Alert.alert('Não foi possível concluir', mensagemDeErro(err));
+  const comTravaDePrazo = useCallback(
+    async (titulo: string, acao: (force: boolean) => Promise<unknown>) => {
+      const tentar = async (force: boolean): Promise<void> => {
+        setOcupado(true);
+        try {
+          await acao(force);
+          await recarregar();
+        } catch (err) {
+          const prazo = lerPrazoNaoAtingido(err);
+          if (prazo) {
+            const progresso = prazo.diasEstimados
+              ? '\n\nDecorridos: ' + prazo.diasDecorridos + ' de ' + prazo.diasEstimados + ' dias.'
+              : '';
+            Alert.alert(titulo, prazo.mensagem + progresso, [
+              { text: 'Cancelar', style: 'cancel' },
+              { text: 'Encerrar mesmo assim', style: 'destructive', onPress: () => void tentar(true) },
+            ]);
+          } else {
+            Alert.alert('Não foi possível concluir', mensagemDeErro(err));
+          }
+        } finally {
+          setOcupado(false);
         }
-      } finally {
-        setOcupado(false);
-      }
-    };
-    await tentar(false);
-  }, [recarregar]);
+      };
+      await tentar(false);
+    },
+    [recarregar],
+  );
+
+  const maturar = useCallback(
+    (diasEstimadosMaturacao: number) =>
+      comTravaDePrazo('Prazo de segurança não atingido', (force) =>
+        iniciarMaturacao(force, diasEstimadosMaturacao),
+      ),
+    [comTravaDePrazo],
+  );
+  const esvaziar = useCallback(
+    () => comTravaDePrazo('Maturação incompleta', esvaziarCelula),
+    [comTravaDePrazo],
+  );
 
   return {
     ciclo,
@@ -86,5 +100,6 @@ Decorridos: ${prazo.diasDecorridos} de ${prazo.diasEstimados} dias.`
       executar(() => adicionarAnimal(pesoKg, quantidade)),
     fechar: () => executar(fecharCelula),
     maturar,
+    esvaziar,
   };
 }

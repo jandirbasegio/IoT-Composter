@@ -1,6 +1,11 @@
 import type { ResultSetHeader } from 'mysql2';
 import { pool } from '../config/db.js';
-import { ANTI_SPAM_HORAS, JANELA_AQUECIMENTO_DIAS, TEMP_COMBUSTAO_C } from '../config/regras.js';
+import {
+  ANTI_SPAM_HORAS,
+  JANELA_AQUECIMENTO_DIAS,
+  MATURACAO_DELTA_REATIVACAO_C,
+  TEMP_COMBUSTAO_C,
+} from '../config/regras.js';
 import { enviarPush } from '../utils/expoPush.js';
 import type { Leitura } from './leituraService.js';
 import { listarTokens } from './tokenService.js';
@@ -20,6 +25,8 @@ export interface Alerta {
 }
 
 export interface ContextoAvaliacao {
+  /** Fase do ciclo: as regras de temperatura são diferentes em cada uma. */
+  status: 'ATIVA' | 'MATURACAO';
   /** Tempo desde o fechamento da célula (início da fase ATIVA). */
   segundosDesdeFechamento: number;
 }
@@ -40,7 +47,8 @@ export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
   const aquecida = ctx.segundosDesdeFechamento > JANELA_AQUECIMENTO_DIAS * SEGUNDOS_DIA;
 
   if (temp > TEMP_COMBUSTAO_C) {
-    // Substitui o alerta de superaquecimento: é a mesma condição, só que mais grave.
+    // GLOBAL: vale em qualquer fase e sobrescreve as regras de temperatura de cada uma (na
+    // ATIVA substitui o superaquecimento; na MATURACAO, a reativação). Ignora o anti-spam.
     alertas.push({
       codigo: 'TEMP_COMBUSTAO',
       tipo: 'TEMPERATURA',
@@ -49,6 +57,18 @@ export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
       title: 'Alerta Crítico: Combustão Espontânea!',
       body: 'Risco de Combustão Espontânea! Desmonte a leira imediatamente e adicione água!',
     });
+  } else if (ctx.status === 'MATURACAO') {
+    // Na maturação as demais regras de temperatura da fase ATIVA não valem: a leira deve estar
+    // esfriando. O único sinal é ela voltar a aquecer em relação ao ambiente.
+    if (temp - l.temperatura_ambiente >= MATURACAO_DELTA_REATIVACAO_C) {
+      alertas.push({
+        codigo: 'MATURACAO_REATIVADA',
+        tipo: 'TEMPERATURA',
+        nivel: 'MEDIO',
+        title: 'Atenção: Composto Reativado',
+        body: 'A leira em maturação voltou a aquecer. O processo de decomposição ainda não terminou.',
+      });
+    }
   } else if (temp > 70) {
     alertas.push({
       codigo: 'TEMP_CRITICA',
@@ -57,7 +77,8 @@ export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
       title: 'Alerta Crítico: Superaquecimento!',
       body: 'Temperatura acima de 70°C! Revire a leira imediatamente para dissipar o calor, aerar e evitar a morte dos microrganismos.',
     });
-  } else if (temp >= 66) {
+  } else if (temp > 65) {
+    // > 65 e <= 70: sem lacuna entre o limite de 65 °C do texto do app e o alerta.
     alertas.push({
       codigo: 'TEMP_ELEVADA',
       tipo: 'TEMPERATURA',
@@ -106,14 +127,14 @@ async function reservarEnvio(cicloId: number, tipo: TipoAlerta): Promise<boolean
   const [result] = await pool.execute<ResultSetHeader>(
     `UPDATE ciclos_compostagem
         SET ${coluna} = NOW()
-      WHERE id = ? AND status = 'ATIVA'
+      WHERE id = ? AND status IN ('ATIVA', 'MATURACAO')
         AND (${coluna} IS NULL OR ${coluna} <= NOW() - INTERVAL ${ANTI_SPAM_HORAS} HOUR)`,
     [cicloId],
   );
   return result.affectedRows === 1;
 }
 
-/** Avalia a leitura de um ciclo ATIVA e dispara os pushes devidos. Chamar sem await (fire-and-forget). */
+/** Avalia a leitura de um ciclo ATIVA ou MATURACAO e dispara os pushes devidos. Chamar sem await (fire-and-forget). */
 export async function processarAlertas(
   leitura: Leitura,
   cicloId: number,

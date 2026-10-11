@@ -33,6 +33,10 @@ function paraCiclo(c: CicloResponse): Ciclo {
     status: c.status,
     dataInicio: new Date(c.data_inicio),
     dataFechamento: c.data_fechamento ? new Date(c.data_fechamento) : null,
+    dataInicioMaturacao: c.data_inicio_maturacao ? new Date(c.data_inicio_maturacao) : null,
+    dataConclusao: c.data_conclusao ? new Date(c.data_conclusao) : null,
+    diasEstimadosMaturacao: c.dias_estimados_maturacao ?? 30,
+    encerradoAntesDoPrazo: c.encerrado_antes_do_prazo ?? null,
     diasEstimados: c.dias_estimados_compostagem,
     totalAnimais: c.total_animais ?? 0,
     pesoTotalKg: c.peso_total_kg ?? 0,
@@ -108,9 +112,15 @@ export function lerPrazoNaoAtingido(err: unknown): PrazoNaoAtingido | null {
   };
 }
 
-/** `force: true` encerra antes do prazo de eliminação de patógenos (o usuário assume o risco). */
-export async function iniciarMaturacao(force = false): Promise<void> {
-  await http.post('/ciclos/maturacao', { force });
+/**
+ * ATIVA -> MATURACAO. `force: true` encerra antes do prazo de eliminação de patógenos (o usuário
+ * assume o risco). `diasEstimadosMaturacao` define o prazo da cura; sem ele a API usa 30 dias.
+ */
+export async function iniciarMaturacao(force = false, diasEstimadosMaturacao?: number): Promise<void> {
+  await http.post('/ciclos/maturacao', {
+    force,
+    ...(diasEstimadosMaturacao !== undefined ? { dias_estimados_maturacao: diasEstimadosMaturacao } : {}),
+  });
 }
 
 export async function buscarCiclos(): Promise<Ciclo[]> {
@@ -126,4 +136,9 @@ export async function buscarAnimaisDoCiclo(cicloId: number): Promise<LancamentoA
     quantidade: a.quantidade,
     dataAdicao: new Date(a.data_adicao),
   }));
+}
+
+/** MATURACAO -> CONCLUIDO. `force: true` conclui antes do período mínimo de maturação. */
+export async function esvaziarCelula(force = false): Promise<void> {
+  await http.post('/ciclos/esvaziar', { force });
 }

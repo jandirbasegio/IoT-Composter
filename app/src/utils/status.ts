@@ -13,7 +13,7 @@ const NORMAL: Status = { nivel: 'NORMAL', cor: colors.normal, rotulo: 'Normal' }
 export function statusTemperatura(t: number): Status {
   if (t < 40) return { nivel: 'BAIXO', cor: colors.baixo, rotulo: 'Baixa' };
   if (t > 70) return { nivel: 'CRITICO', cor: colors.critico, rotulo: 'Crítica' };
-  if (t >= 66) return { nivel: 'MEDIO', cor: colors.medio, rotulo: 'Elevada' };
+  if (t > 65) return { nivel: 'MEDIO', cor: colors.medio, rotulo: 'Elevada' };
   return NORMAL;
 }
 

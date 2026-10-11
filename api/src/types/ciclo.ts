@@ -1,4 +1,4 @@
-export type StatusCiclo = 'ENCHIMENTO' | 'ATIVA' | 'MATURACAO';
+export type StatusCiclo = 'ENCHIMENTO' | 'ATIVA' | 'MATURACAO' | 'CONCLUIDO';
 
 export interface Ciclo {
   id: number;
@@ -6,10 +6,15 @@ export interface Ciclo {
   status: StatusCiclo;
   data_inicio: Date;
   data_fechamento: Date | null;
+  data_inicio_maturacao: Date | null;
+  data_conclusao: Date | null;
   dias_estimados_compostagem: number | null;
+  dias_estimados_maturacao: number;
   ultimo_alerta_temperatura: Date | null;
   ultimo_alerta_amonia: Date | null;
   patogenos_eliminados: boolean;
+  /** true = concluído com force antes do prazo; false = no prazo; null = não registrado. */
+  encerrado_antes_do_prazo: boolean | null;
 }
 
 export interface EventoAnimal {

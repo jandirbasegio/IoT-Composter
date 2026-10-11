@@ -14,6 +14,7 @@ import { CicloPanel } from '../components/CicloPanel';
 import { DashboardCard } from '../components/DashboardCard';
 import { TendenciaChart } from '../components/TendenciaChart';
 import { HistoryList } from '../components/HistoryList';
+import { MaturacaoModal } from '../components/MaturacaoModal';
 import { useCiclo } from '../hooks/useCiclo';
 import { useLeituras } from '../hooks/useLeituras';
 import { colors } from '../theme';
@@ -23,6 +24,7 @@ export function DashboardScreen() {
   const { leituras, loading, refreshing, erro, atualizar } = useLeituras();
   const ciclo = useCiclo();
   const [modalAnimal, setModalAnimal] = useState(false);
+  const [modalMaturacao, setModalMaturacao] = useState(false);
   const [ultima, ...anteriores] = leituras;
   const cronologicas = [...leituras].reverse();
 
@@ -40,11 +42,15 @@ export function DashboardScreen() {
       ],
     );
 
-  const confirmarMaturacao = () =>
-    Alert.alert('Iniciar maturação?', 'O ciclo atual será encerrado e os alertas serão desativados.', [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Iniciar', onPress: () => void ciclo.maturar() },
-    ]);
+  const confirmarEsvaziamento = () =>
+    Alert.alert(
+      'Esvaziar célula?',
+      'O ciclo será concluído e a composteira ficará livre para um novo ciclo.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Esvaziar', onPress: () => void ciclo.esvaziar() },
+      ],
+    );
 
   if (loading) {
     return (
@@ -75,7 +81,8 @@ export function DashboardScreen() {
           onIniciar={() => void ciclo.iniciar()}
           onAdicionarAnimal={() => setModalAnimal(true)}
           onFechar={confirmarFechamento}
-          onMaturar={confirmarMaturacao}
+          onMaturar={() => setModalMaturacao(true)}
+          onEsvaziar={confirmarEsvaziamento}
         />
 
         {ultima && statusTemp && statusAmonia ? (
@@ -133,6 +140,15 @@ export function DashboardScreen() {
       <SafeAreaView style={styles.tela}>
         <HistoryList leituras={anteriores} refreshing={refreshing} onRefresh={atualizarTudo} header={header} />
       </SafeAreaView>
+
+      <MaturacaoModal
+        visivel={modalMaturacao}
+        onCancelar={() => setModalMaturacao(false)}
+        onConfirmar={(dias) => {
+          setModalMaturacao(false);
+          void ciclo.maturar(dias);
+        }}
+      />
 
       <AddAnimalModal
         visivel={modalAnimal}

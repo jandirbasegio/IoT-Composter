@@ -4,18 +4,22 @@ import { pool } from '../config/db.js';
 import { RegraNegocioError } from '../errors.js';
 import type { Ciclo, CicloResumo, EventoAnimal } from '../types/ciclo.js';
 import {
+  MENSAGEM_MATURACAO_NAO_ATINGIDA,
   MENSAGEM_PRAZO_NAO_ATINGIDO,
-  decidirMaturacao,
+  decidirPrazo,
   diasDecorridos,
 } from '../utils/regrasCiclo.js';
 
 type Executor = Pool | PoolConnection;
 
-/** Ciclo ATIVA com o tempo decorrido desde o fechamento, medido pelo relógio do banco. */
-export interface CicloAtivo {
+/** Ciclo monitorado (ATIVA ou MATURACAO) com o tempo desde o fechamento, pelo relógio do banco. */
+export interface CicloMonitorado {
   ciclo: Ciclo;
   segundosDesdeFechamento: number;
 }
+
+/** Estados que ocupam a composteira: ela só fica livre quando o ciclo é esvaziado (CONCLUIDO). */
+const STATUS_EM_ABERTO = `'ENCHIMENTO', 'ATIVA', 'MATURACAO'`;
 
 /** Fórmula da Embrapa: tempo (dias) = 7,42 * raiz(peso em kg), do maior animal da leira. */
 export function estimarDiasCompostagem(maiorPesoKg: number): number {
@@ -25,7 +29,15 @@ export function estimarDiasCompostagem(maiorPesoKg: number): number {
 /** Normaliza a linha do banco (booleano de TINYINT, sem a coluna gerada interna). */
 function paraCiclo(row: RowDataPacket): Ciclo {
   const { composteira_em_aberto: _interna, segundos_desde_fechamento: _tempo, ...resto } = row;
-  return { ...resto, patogenos_eliminados: Boolean(row.patogenos_eliminados) } as Ciclo;
+  return {
+    ...resto,
+    patogenos_eliminados: Boolean(row.patogenos_eliminados),
+    // NULL (não registrado) é diferente de false (cumpriu o prazo).
+    encerrado_antes_do_prazo:
+      row.encerrado_antes_do_prazo === null || row.encerrado_antes_do_prazo === undefined
+        ? null
+        : Boolean(row.encerrado_antes_do_prazo),
+  } as Ciclo;
 }
 
 /** Trava a composteira para serializar operações de ciclo concorrentes sobre ela. */
@@ -44,7 +56,7 @@ async function buscarCicloAberto(
 ): Promise<Ciclo | null> {
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT * FROM ciclos_compostagem
-      WHERE composteira_id = ? AND status IN ('ENCHIMENTO', 'ATIVA')
+      WHERE composteira_id = ? AND status IN (${STATUS_EM_ABERTO})
       ORDER BY id DESC LIMIT 1 ${paraAtualizar ? 'FOR UPDATE' : ''}`,
     [composteiraId],
   );
@@ -55,12 +67,12 @@ export function obterCicloAtual(composteiraId: number): Promise<Ciclo | null> {
   return buscarCicloAberto(pool, composteiraId);
 }
 
-/** Ciclo ATIVA da composteira (se houver) com o tempo desde o fechamento. Usado pelas regras de alerta. */
-export async function obterCicloAtivo(composteiraId: number): Promise<CicloAtivo | null> {
+/** Ciclo ATIVA ou MATURACAO da composteira (se houver). Usado pelas regras de alerta. */
+export async function obterCicloMonitorado(composteiraId: number): Promise<CicloMonitorado | null> {
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT *, TIMESTAMPDIFF(SECOND, data_fechamento, NOW()) AS segundos_desde_fechamento
        FROM ciclos_compostagem
-      WHERE composteira_id = ? AND status = 'ATIVA' AND data_fechamento IS NOT NULL
+      WHERE composteira_id = ? AND status IN ('ATIVA', 'MATURACAO') AND data_fechamento IS NOT NULL
       ORDER BY id DESC LIMIT 1`,
     [composteiraId],
   );
@@ -89,7 +101,7 @@ function paraResumo(row: RowDataPacket): CicloResumo {
 export async function obterCicloAtualResumo(composteiraId: number): Promise<CicloResumo | null> {
   const [rows] = await pool.query<RowDataPacket[]>(
     `${SELECT_RESUMO}
-      WHERE c.composteira_id = ? AND c.status IN ('ENCHIMENTO', 'ATIVA')
+      WHERE c.composteira_id = ? AND c.status IN (${STATUS_EM_ABERTO})
       GROUP BY c.id ORDER BY c.id DESC LIMIT 1`,
     [composteiraId],
   );
@@ -156,7 +168,8 @@ export async function iniciarCiclo(composteiraId: number): Promise<Ciclo> {
       if (await buscarCicloAberto(conn, composteiraId, true)) {
         throw new RegraNegocioError(
           409,
-          'Já existe um ciclo em andamento (ENCHIMENTO ou ATIVA) nesta composteira.',
+          'Já existe um ciclo em andamento (ENCHIMENTO, ATIVA ou MATURACAO) nesta composteira. ' +
+            'Esvazie a célula para iniciar outro.',
         );
       }
       const [result] = await conn.execute<ResultSetHeader>(
@@ -188,7 +201,13 @@ export function adicionarAnimal(
       throw new RegraNegocioError(
         409,
         'A célula está ATIVA. Adicionar um animal agora zeraria a quarentena sanitária; ' +
-          'inicie um novo ciclo após a maturação.',
+          'inicie um novo ciclo depois de esvaziar a célula.',
+      );
+    }
+    if (ciclo.status === 'MATURACAO') {
+      throw new RegraNegocioError(
+        409,
+        'A célula está em MATURACAO. Esvazie a célula antes de iniciar um novo ciclo.',
       );
     }
 
@@ -248,9 +267,14 @@ export interface ResultadoMaturacao {
 
 /**
  * ATIVA -> MATURACAO com trava de segurança: exige dias_decorridos >= dias_estimados.
+ * `diasEstimadosMaturacao` (opcional) define o prazo da cura deste ciclo.
  * Antes do prazo responde 403, a menos que `force` seja true (o usuário assume o risco).
  */
-export function iniciarMaturacao(composteiraId: number, force = false): Promise<ResultadoMaturacao> {
+export function iniciarMaturacao(
+  composteiraId: number,
+  force = false,
+  diasEstimadosMaturacao?: number,
+): Promise<ResultadoMaturacao> {
   return emTransacao(composteiraId, async (conn) => {
     const ciclo = await buscarCicloAberto(conn, composteiraId, true);
     if (!ciclo || ciclo.status !== 'ATIVA') {
@@ -262,7 +286,7 @@ export function iniciarMaturacao(composteiraId: number, force = false): Promise<
       [ciclo.id],
     );
     const decorridos = diasDecorridos(Number(rows[0]?.segundos ?? 0));
-    const decisao = decidirMaturacao(decorridos, ciclo.dias_estimados_compostagem, force);
+    const decisao = decidirPrazo(decorridos, ciclo.dias_estimados_compostagem, force);
 
     if (!decisao.permitido) {
       throw new RegraNegocioError(403, MENSAGEM_PRAZO_NAO_ATINGIDO, {
@@ -273,7 +297,55 @@ export function iniciarMaturacao(composteiraId: number, force = false): Promise<
       });
     }
 
-    await conn.execute(`UPDATE ciclos_compostagem SET status = 'MATURACAO' WHERE id = ?`, [ciclo.id]);
+    // Zera o relógio do anti-spam de temperatura: o alerta de reativação da maturação não deve
+    // ser suprimido por um alerta da fase ativa disparado nas horas anteriores.
+    await conn.execute(
+      `UPDATE ciclos_compostagem
+          SET status = 'MATURACAO', data_inicio_maturacao = NOW(), ultimo_alerta_temperatura = NULL,
+              dias_estimados_maturacao = COALESCE(?, dias_estimados_maturacao)
+        WHERE id = ?`,
+      // Sem o parâmetro, mantém o valor atual do ciclo (30 dias por padrão).
+      [diasEstimadosMaturacao ?? null, ciclo.id],
+    );
+    return { ciclo: await lerCiclo(conn, ciclo.id), encerradoAntesDoPrazo: decisao.forcado };
+  });
+}
+
+/**
+ * MATURACAO -> CONCLUIDO ("esvaziar célula"): exige dias_decorridos na maturação >=
+ * dias_estimados_maturacao (30 por padrão). Antes disso responde 403, a menos que `force`
+ * seja true. Ao concluir, a composteira fica livre para um novo ciclo.
+ */
+export function esvaziarCelula(composteiraId: number, force = false): Promise<ResultadoMaturacao> {
+  return emTransacao(composteiraId, async (conn) => {
+    const ciclo = await buscarCicloAberto(conn, composteiraId, true);
+    if (!ciclo || ciclo.status !== 'MATURACAO') {
+      throw new RegraNegocioError(409, 'Operação exige um ciclo com status MATURACAO.');
+    }
+
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      `SELECT TIMESTAMPDIFF(SECOND, COALESCE(data_inicio_maturacao, data_fechamento), NOW()) AS segundos
+         FROM ciclos_compostagem WHERE id = ?`,
+      [ciclo.id],
+    );
+    const decorridos = diasDecorridos(Number(rows[0]?.segundos ?? 0));
+    const decisao = decidirPrazo(decorridos, ciclo.dias_estimados_maturacao, force);
+
+    if (!decisao.permitido) {
+      throw new RegraNegocioError(403, MENSAGEM_MATURACAO_NAO_ATINGIDA, {
+        dias_decorridos: decorridos,
+        dias_estimados: ciclo.dias_estimados_maturacao,
+        pode_forcar: true,
+      });
+    }
+
+    await conn.execute(
+      `UPDATE ciclos_compostagem
+          SET status = 'CONCLUIDO', data_conclusao = NOW(), encerrado_antes_do_prazo = ?
+        WHERE id = ?`,
+      // Gravado para auditoria: o fato de ter sido forçado não pode se perder depois da resposta.
+      [decisao.forcado, ciclo.id],
+    );
     return { ciclo: await lerCiclo(conn, ciclo.id), encerradoAntesDoPrazo: decisao.forcado };
   });
 }

@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { FaseInfo } from './FaseInfo';
 import { colors, shadow } from '../theme';
 import type { Ciclo, StatusCiclo } from '../types';
 import { formatarData, formatarPeso, previsaoTermino, rotuloAnimais } from '../utils/formato';
@@ -11,6 +12,7 @@ interface Props {
   onAdicionarAnimal: () => void;
   onFechar: () => void;
   onMaturar: () => void;
+  onEsvaziar: () => void;
 }
 
 const ROTULOS: Record<StatusCiclo, { texto: string; cor: string; descricao: string }> = {
@@ -27,7 +29,13 @@ const ROTULOS: Record<StatusCiclo, { texto: string; cor: string; descricao: stri
   MATURACAO: {
     texto: 'Maturação',
     cor: colors.medio,
-    descricao: 'Ciclo em maturação.',
+    descricao:
+      'Célula em maturação. A composteira continua ocupada até você esvaziá-la, depois do prazo mínimo.',
+  },
+  CONCLUIDO: {
+    texto: 'Concluído',
+    cor: colors.textoSuave,
+    descricao: 'Ciclo concluído. A composteira está livre.',
   },
 };
 
@@ -36,6 +44,13 @@ const MS_DIA = 24 * 60 * 60 * 1000;
 function diasDecorridos(ciclo: Ciclo): number {
   if (!ciclo.dataFechamento) return 0;
   return Math.max(0, Math.floor((Date.now() - ciclo.dataFechamento.getTime()) / MS_DIA));
+}
+
+/** Dias desde o início da maturação (cai para o fechamento em ciclos antigos sem a data). */
+function diasDeMaturacao(ciclo: Ciclo): number {
+  const inicio = ciclo.dataInicioMaturacao ?? ciclo.dataFechamento;
+  if (!inicio) return 0;
+  return Math.max(0, Math.floor((Date.now() - inicio.getTime()) / MS_DIA));
 }
 
 function Botao({
@@ -60,7 +75,15 @@ function Botao({
   );
 }
 
-export function CicloPanel({ ciclo, ocupado, onIniciar, onAdicionarAnimal, onFechar, onMaturar }: Props) {
+export function CicloPanel({
+  ciclo,
+  ocupado,
+  onIniciar,
+  onAdicionarAnimal,
+  onFechar,
+  onMaturar,
+  onEsvaziar,
+}: Props) {
   const info = ciclo ? ROTULOS[ciclo.status] : null;
   const decorridos = ciclo ? diasDecorridos(ciclo) : 0;
   const estimados = ciclo?.diasEstimados ?? null;
@@ -71,9 +94,12 @@ export function CicloPanel({ ciclo, ocupado, onIniciar, onAdicionarAnimal, onFec
     <View style={styles.card}>
       <View style={styles.topo}>
         <Text style={styles.titulo}>Ciclo de compostagem</Text>
-        {info ? (
-          <View style={[styles.chip, { backgroundColor: info.cor + '1F' }]}>
-            <Text style={[styles.chipTexto, { color: info.cor }]}>{info.texto}</Text>
+        {info && ciclo ? (
+          <View style={styles.status}>
+            <View style={[styles.chip, { backgroundColor: info.cor + '1F' }]}>
+              <Text style={[styles.chipTexto, { color: info.cor }]}>{info.texto}</Text>
+            </View>
+            <FaseInfo status={ciclo.status} cor={info.cor} diasMaturacao={ciclo.diasEstimadosMaturacao} />
           </View>
         ) : null}
       </View>
@@ -150,14 +176,35 @@ export function CicloPanel({ ciclo, ocupado, onIniciar, onAdicionarAnimal, onFec
             </View>
           ) : null}
 
+          {ciclo.status === 'MATURACAO' ? (
+            <View style={styles.progressoBloco}>
+              <View style={styles.trilho}>
+                <View
+                  style={[
+                    styles.preenchimento,
+                    {
+                      width: `${Math.min(1, diasDeMaturacao(ciclo) / ciclo.diasEstimadosMaturacao) * 100}%`,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={styles.progressoTexto}>
+                Maturação: dia {Math.min(diasDeMaturacao(ciclo), ciclo.diasEstimadosMaturacao)} de{' '}
+                {ciclo.diasEstimadosMaturacao}
+              </Text>
+            </View>
+          ) : null}
+
           <View style={styles.acoes}>
             {ciclo.status === 'ENCHIMENTO' ? (
               <>
                 <Botao texto="+ Animal" onPress={onAdicionarAnimal} desabilitado={ocupado} />
                 <Botao texto="Fechar célula" onPress={onFechar} desabilitado={ocupado} variante="secundario" />
               </>
-            ) : (
+            ) : ciclo.status === 'ATIVA' ? (
               <Botao texto="Iniciar maturação" onPress={onMaturar} desabilitado={ocupado} variante="secundario" />
+            ) : (
+              <Botao texto="Esvaziar célula" onPress={onEsvaziar} desabilitado={ocupado} variante="secundario" />
             )}
           </View>
         </>
@@ -177,6 +224,7 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.superficie, borderRadius: 20, padding: 18, ...shadow },
   topo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   titulo: { fontSize: 16, fontWeight: '800', color: colors.texto },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   chipTexto: { fontSize: 12, fontWeight: '700' },
   descricao: { fontSize: 13, color: colors.textoSuave, marginTop: 8, lineHeight: 18 },

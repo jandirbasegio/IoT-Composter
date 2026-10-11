@@ -4,6 +4,7 @@ import {
   getCicloAtual,
   getCiclos,
   postAdicionarAnimal,
+  postEsvaziarCelula,
   postFecharCelula,
   postIniciarCiclo,
   postIniciarMaturacao,
@@ -31,6 +32,7 @@ for (const base of ['/composteiras/:composteiraId/ciclos', '/ciclos']) {
   router.post(`${base}/animais`, postAdicionarAnimal);
   router.post(`${base}/fechar`, postFecharCelula);
   router.post(`${base}/maturacao`, postIniciarMaturacao);
+  router.post(`${base}/esvaziar`, postEsvaziarCelula);
 }
 router.get('/ciclos/:id/animais', getAnimaisDoCiclo);
 
