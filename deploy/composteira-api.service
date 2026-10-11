@@ -1,0 +1,22 @@
+# Serviço systemd da API. Instalação: veja deploy/DEPLOY_ORACLE.md (passo 9).
+#   sudo cp deploy/composteira-api.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now composteira-api
+[Unit]
+Description=API da composteira IoT
+After=network.target mysql.service
+Wants=mysql.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/iot-composter/api
+EnvironmentFile=/opt/iot-composter/api/.env
+Environment=NODE_ENV=production
+Environment=TZ=America/Sao_Paulo
+ExecStart=/usr/bin/node dist/index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

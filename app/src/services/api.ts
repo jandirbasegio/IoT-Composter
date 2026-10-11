@@ -17,12 +17,21 @@ export function definirBaseUrl(url: string) {
   http.defaults.baseURL = url;
 }
 
+/** Define (ou remove, se vazia) a chave de acesso enviada em todas as requisições. */
+export function definirChave(chave: string) {
+  if (chave) http.defaults.headers.common['x-api-key'] = chave;
+  else delete http.defaults.headers.common['x-api-key'];
+}
+
 /** Extrai a mensagem de erro enviada pela API (campo "erro"), se houver. */
 export function mensagemDeErro(err: unknown): string {
   if (axios.isAxiosError(err)) {
     const msg = (err.response?.data as { erro?: string } | undefined)?.erro;
+    if (err.response?.status === 401) {
+      return 'Chave de acesso inválida ou ausente. Confira a chave na aba Ajustes.';
+    }
     if (msg) return msg;
-    if (!err.response) return 'Sem conexão com a API. Verifique o IP e a rede.';
+    if (!err.response) return 'Sem conexão com a API. Verifique o endereço e a rede.';
   }
   return 'Ocorreu um erro inesperado.';
 }

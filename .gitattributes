@@ -1,0 +1,4 @@
+# Arquivos que rodam em Linux (VM) precisam de quebra de linha LF mesmo se editados no Windows.
+*.sh text eol=lf
+*.service text eol=lf
+Caddyfile text eol=lf

@@ -6,7 +6,7 @@ import { usePushNotifications } from './src/hooks/usePushNotifications';
 import { CiclosScreen } from './src/screens/CiclosScreen';
 import { ConfigScreen } from './src/screens/ConfigScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
-import { carregarHost } from './src/services/settings';
+import { type ConfigApi, carregarConfig } from './src/services/settings';
 import { colors } from './src/theme';
 
 type Aba = 'painel' | 'ciclos' | 'ajustes';
@@ -27,19 +27,19 @@ export default function App() {
 
 function Raiz() {
   const insets = useSafeAreaInsets();
-  const [host, setHost] = useState<string | null>(null);
+  const [config, setConfig] = useState<ConfigApi | null>(null);
   const [aba, setAba] = useState<Aba>('painel');
   // Mudar o host remonta as telas para que busquem os dados na nova API.
   const [versao, setVersao] = useState(0);
 
   useEffect(() => {
-    carregarHost().then(setHost);
+    carregarConfig().then(setConfig);
   }, []);
 
   // Só registra o token depois que o endereço salvo da API foi aplicado.
-  usePushNotifications(host !== null, versao);
+  usePushNotifications(config !== null, versao);
 
-  if (host === null) {
+  if (config === null) {
     return (
       <View style={styles.centro}>
         <ActivityIndicator size="large" color={colors.primaria} />
@@ -60,9 +60,9 @@ function Raiz() {
         </View>
         <View style={esconder('ajustes')}>
           <ConfigScreen
-            host={host}
-            onAlterado={(h) => {
-              setHost(h);
+            config={config}
+            onAlterado={(c) => {
+              setConfig(c);
               setVersao((v) => v + 1);
             }}
           />

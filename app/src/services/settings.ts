@@ -1,43 +1,56 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_IP, API_PORT } from '../config';
-import { definirBaseUrl } from './api';
+import { normalizarEndereco } from '../utils/endereco';
+import { definirBaseUrl, definirChave } from './api';
 
-const CHAVE = 'api_host';
-const PADRAO = `${API_IP}:${API_PORT}`;
+const CHAVE_ENDERECO = 'api_endereco';
+const CHAVE_LEGADA_HOST = 'api_host'; // versões antigas guardavam só "ip:porta"
+const CHAVE_ACESSO = 'api_chave';
+const ENDERECO_PADRAO = `http://${API_IP}:${API_PORT}`;
 
-/** Aceita "192.168.0.15" ou "192.168.0.15:3000"; devolve null se for inválido. */
-export function normalizarHost(texto: string): string | null {
-  const limpo = texto.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  const m = /^([A-Za-z0-9.-]+)(?::(\d{1,5}))?$/.exec(limpo);
-  if (!m) return null;
-  const porta = m[2] ? Number(m[2]) : API_PORT;
-  if (porta < 1 || porta > 65535) return null;
-  return `${m[1]}:${porta}`;
+export interface ConfigApi {
+  /** Origem da API sem o /api, ex.: "https://composteira.duckdns.org" ou "http://192.168.0.15:3000". */
+  endereco: string;
+  /** Chave enviada no cabeçalho x-api-key (vazia = sem autenticação). */
+  chave: string;
 }
 
-export function hostPadrao(): string {
-  return PADRAO;
+export { normalizarEndereco };
+
+export function enderecoPadrao(): string {
+  return ENDERECO_PADRAO;
 }
 
-/** Lê o host salvo (se houver) e aplica ao cliente HTTP. Retorna o host em uso. */
-export async function carregarHost(): Promise<string> {
-  let host = PADRAO;
+function aplicar(config: ConfigApi) {
+  definirBaseUrl(`${config.endereco}/api`);
+  definirChave(config.chave);
+}
+
+/** Lê a configuração salva (se houver) e a aplica ao cliente HTTP. */
+export async function carregarConfig(): Promise<ConfigApi> {
+  const config: ConfigApi = { endereco: ENDERECO_PADRAO, chave: '' };
   try {
-    const salvo = await AsyncStorage.getItem(CHAVE);
-    if (salvo) host = salvo;
+    const salvo = await AsyncStorage.getItem(CHAVE_ENDERECO);
+    const legado = salvo ? null : await AsyncStorage.getItem(CHAVE_LEGADA_HOST);
+    if (salvo) config.endereco = salvo;
+    else if (legado) config.endereco = normalizarEndereco(legado) ?? ENDERECO_PADRAO;
+    config.chave = (await AsyncStorage.getItem(CHAVE_ACESSO)) ?? '';
   } catch {
     // Sem armazenamento: segue com o padrão de config.ts.
   }
-  definirBaseUrl(`http://${host}/api`);
-  return host;
+  aplicar(config);
+  return config;
 }
 
-export async function salvarHost(host: string): Promise<void> {
-  await AsyncStorage.setItem(CHAVE, host);
-  definirBaseUrl(`http://${host}/api`);
+export async function salvarConfig(config: ConfigApi): Promise<void> {
+  await AsyncStorage.setItem(CHAVE_ENDERECO, config.endereco);
+  await AsyncStorage.setItem(CHAVE_ACESSO, config.chave);
+  aplicar(config);
 }
 
-export async function restaurarHost(): Promise<void> {
-  await AsyncStorage.removeItem(CHAVE);
-  definirBaseUrl(`http://${PADRAO}/api`);
+export async function restaurarConfig(): Promise<ConfigApi> {
+  await AsyncStorage.multiRemove([CHAVE_ENDERECO, CHAVE_LEGADA_HOST, CHAVE_ACESSO]);
+  const config: ConfigApi = { endereco: ENDERECO_PADRAO, chave: '' };
+  aplicar(config);
+  return config;
 }

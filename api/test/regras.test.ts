@@ -11,6 +11,7 @@ import {
   decidirPrazo,
   diasDecorridos,
 } from '../src/utils/regrasCiclo.js';
+import { chaveValida } from '../src/middleware/autenticacao.js';
 import { validarLeitura } from '../src/utils/validacaoLeitura.js';
 
 const DIA = 24 * 60 * 60;
@@ -243,5 +244,17 @@ describe('trava de conclusão (esvaziar a célula)', () => {
   test('mensagem de bloqueio da maturação é diferente da dos patógenos', () => {
     assert.notEqual(MENSAGEM_MATURACAO_NAO_ATINGIDA, MENSAGEM_PRAZO_NAO_ATINGIDO);
     assert.match(MENSAGEM_MATURACAO_NAO_ATINGIDA, /maturação/);
+  });
+});
+
+describe('chave de acesso da API', () => {
+  test('aceita só a chave exata', () => {
+    assert.equal(chaveValida('segredo-bem-longo-123', 'segredo-bem-longo-123'), true);
+    assert.equal(chaveValida('segredo-bem-longo-124', 'segredo-bem-longo-123'), false);
+    assert.equal(chaveValida('curta', 'segredo-bem-longo-123'), false);
+  });
+  test('rejeita chave ausente ou de tipo errado', () => {
+    assert.equal(chaveValida(undefined, 'segredo-bem-longo-123'), false);
+    assert.equal(chaveValida(['segredo-bem-longo-123'], 'segredo-bem-longo-123'), false);
   });
 });

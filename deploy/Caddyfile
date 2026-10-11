@@ -1,0 +1,6 @@
+# Proxy HTTPS na frente da API. O Caddy obtém e renova o certificado (Let's Encrypt) sozinho.
+# Troque pelo seu subdomínio e copie para /etc/caddy/Caddyfile (passo 11 do DEPLOY_ORACLE.md).
+SEU-SUBDOMINIO.duckdns.org {
+    encode gzip
+    reverse_proxy 127.0.0.1:3000
+}

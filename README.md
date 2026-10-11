@@ -98,10 +98,17 @@ Corpo esperado do ESP32 em `POST /api/leituras`:
 
 Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 a 125 °C, **exceto exatamente 85.00 e -127.00**, umidade 0 a 100, temperatura ambiente -10 a 60, gás 0 a 4095 (inteiro). O DS18B20 devolve 85.00 °C quando reinicia por queda de energia e -127.00 °C quando está desconectado, então essas leituras de falha são descartadas.
 
+### Acesso pela internet e chave de acesso
+
+- Defina `API_KEY` no `api/.env` (mínimo de 16 caracteres). Com ela, **todas** as rotas `/api/...` exigem o cabeçalho `x-api-key: <chave>`; sem ou com chave errada, a API responde **401**. Com `API_KEY` vazia a autenticação fica desligada (só para desenvolvimento local).
+- `GET /health` não exige chave e serve para monitoramento.
+- No app, a chave e o endereço (IP local ou domínio HTTPS) ficam na aba **Ajustes**.
+- Roteiro para publicar gratuitamente em uma VM da Oracle Cloud, com HTTPS e backup: [`deploy/DEPLOY_ORACLE.md`](deploy/DEPLOY_ORACLE.md).
+
 ## 5. Rodar o app
 
 1. Descubra o IP do PC na rede Wi-Fi (`ipconfig` no Windows, campo "Endereço IPv4" do adaptador Wi-Fi).
-2. Em `app/src/config.ts`, ajuste `API_IP` para esse IP (ou, depois, mude pela aba **Ajustes** do app, sem rebuild). Celular e PC precisam estar na **mesma rede**.
+2. Em `app/src/config.ts`, ajuste `API_IP` para esse IP (ou, depois, mude o endereço e a chave pela aba **Ajustes** do app, sem rebuild). Celular e PC precisam estar na **mesma rede**.
 3. Inicie o app:
 
 ```bash
