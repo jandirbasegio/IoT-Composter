@@ -10,14 +10,25 @@ USE db_composteira;
 -- =============================================================================
 
 -- 1) Remove duplicatas existentes (mesma composteira e mesmo segundo), mantendo a mais antiga.
---    "l1.id > 0" satisfaz o modo Safe Updates do MySQL Workbench.
-DELETE l1
-  FROM leituras_sensores l1
-  JOIN leituras_sensores l2
-    ON l2.composteira_id = l1.composteira_id
-   AND l2.data_hora = l1.data_hora
-   AND l2.id < l1.id
- WHERE l1.id > 0;
+--    O modo Safe Updates do MySQL Workbench recusa este DELETE (erro 1175: ele precisa varrer a
+--    tabela inteira para achar as duplicatas). Por isso o desligamos só para esta instrução e
+--    restauramos o valor que a sua conexão tinha. Se não houver duplicatas, nada é apagado.
+SET @safe_updates_anterior = @@SQL_SAFE_UPDATES;
+SET SQL_SAFE_UPDATES = 0;
+
+DELETE FROM leituras_sensores
+ WHERE id IN (
+   SELECT id FROM (
+     SELECT l1.id
+       FROM leituras_sensores l1
+       JOIN leituras_sensores l2
+         ON l2.composteira_id = l1.composteira_id
+        AND l2.data_hora = l1.data_hora
+        AND l2.id < l1.id
+   ) AS duplicadas
+ );
+
+SET SQL_SAFE_UPDATES = @safe_updates_anterior;
 
 -- 2) A chave única passa a valer no banco.
 ALTER TABLE leituras_sensores

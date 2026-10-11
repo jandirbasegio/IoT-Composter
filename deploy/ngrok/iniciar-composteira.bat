@@ -1,7 +1,7 @@
 @echo off
 REM Sobe a API da composteira e o tunel ngrok. Veja deploy\NGROK_WINDOWS.md.
 REM Edite a linha abaixo com o seu dominio gratuito do ngrok (sem https://).
-set DOMINIO=SEU-DOMINIO.ngrok-free.app
+set DOMINIO=schnapps-unmolded-duckling.ngrok-free.dev
 
 set RAIZ=%~dp0..\..
 set API=%RAIZ%\api
