@@ -10,12 +10,13 @@ import {
   postIniciarMaturacao,
 } from '../controllers/cicloController.js';
 import { getComposteira, getComposteiras, postComposteira } from '../controllers/composteiraController.js';
-import { criarLeitura, listarLeituras } from '../controllers/leituraController.js';
+import { criarLeitura, criarLote, listarLeituras } from '../controllers/leituraController.js';
 import { registrarToken } from '../controllers/tokenController.js';
 
 const router = Router();
 
 router.post('/leituras', criarLeitura);
+router.post('/leituras/lote', criarLote);
 router.get('/leituras', listarLeituras);
 router.post('/tokens', registrarToken);
 

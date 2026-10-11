@@ -10,6 +10,16 @@ export const JANELA_AQUECIMENTO_DIAS = 5;
 /** Acima disto há risco de combustão espontânea (alerta crítico, ignora o anti-spam). */
 export const TEMP_COMBUSTAO_C = 80;
 
+// --- Leituras reenviadas (ESP32 guarda e reenvia depois de uma queda de internet) ---
+/** Leituras mais antigas que isto não geram push (descrevem o passado). */
+export const LEITURA_ALERTA_IDADE_MAX_MIN = 15;
+/** Idade máxima aceita para uma leitura reenviada. */
+export const LEITURA_IDADE_MAX_DIAS = 7;
+/** Tolerância para o relógio do ESP32 estar à frente do servidor. */
+export const LEITURA_FUTURO_TOLERANCIA_MIN = 5;
+/** Máximo de leituras por envio em lote. */
+export const LOTE_MAX_LEITURAS = 200;
+
 // --- Maturação -----------------------------------------------------------------
 /** Prazo padrão da maturação (a coluna dias_estimados_maturacao nasce com este valor). */
 export const MATURACAO_DIAS_PADRAO = 30;

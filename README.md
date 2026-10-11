@@ -46,9 +46,10 @@ mysql -u root -p < api/sql/03_quantidade_animais.sql
 mysql -u root -p < api/sql/04_multi_composteiras.sql
 mysql -u root -p < api/sql/05_maturacao_concluido.sql
 mysql -u root -p < api/sql/06_encerramento_antecipado.sql
+mysql -u root -p < api/sql/07_leituras_idempotentes.sql
 ```
 
-Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`.
+Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`. O `07` remove leituras duplicadas (mesma composteira e mesmo segundo) e cria a chave única que torna o reenvio do ESP32 seguro.
 
 ## 4. Rodar a API
 
@@ -71,7 +72,8 @@ A API sobe em `http://localhost:3000`. Teste rápido: `http://localhost:3000/api
 
 | Método | Rota | Descrição |
 |---|---|---|
-| POST | `/api/leituras` | Recebe a telemetria do ESP32 (valida faixas e descarta leituras de falha do sensor) |
+| POST | `/api/leituras` | Recebe a telemetria do ESP32 (valida faixas e descarta leituras de falha do sensor). Aceita `lido_em` (horário real da leitura). Leitura repetida responde **200** `{"duplicada": true}` |
+| POST | `/api/leituras/lote` | Várias leituras de uma vez (o ESP32 esvaziando a fila após uma queda de internet): `{"composteira_id": 1, "leituras": [{...,"lido_em": 1760000000}]}`. Até 200 por envio; responde `{recebidas, salvas, duplicadas, rejeitadas:[{indice, erros}]}` |
 | GET | `/api/leituras?limite=N&composteira_id=ID` | Últimas N leituras (padrão 20, máximo 200), opcionalmente de uma composteira |
 | POST | `/api/tokens` | Cadastra o token de push do celular |
 | GET | `/api/composteiras` | Lista as composteiras |
@@ -96,6 +98,18 @@ Corpo esperado do ESP32 em `POST /api/leituras`:
 
 `composteira_id` é opcional: sem ele a leitura vai para a composteira 1 (firmwares antigos).
 
+### Reenvio de leituras guardadas (store-and-forward)
+
+Quando a internet cai, o ESP32 guarda as leituras na flash e as reenvia depois. Para o histórico, os gráficos e o selo sanitário continuarem corretos, cada leitura leva o horário em que foi feita:
+
+- **`lido_em`:** segundos desde 1970 (UTC) ou texto ISO 8601 com fuso. Opcional; sem ele vale o horário de chegada (firmwares antigos continuam funcionando).
+- **Validação:** não pode estar no futuro (tolerância de 5 minutos de relógio) nem ter mais de **7 dias**. Um relógio zerado (1970) é recusado.
+- **Idempotente:** a mesma composteira só pode ter uma leitura por segundo. Reenviar algo que já foi salvo não duplica nem dá erro: responde `duplicada`.
+- **Push só para leitura recente:** leituras com mais de **15 minutos** não geram alerta (descrevem o passado). O selo sanitário usa o horário real de cada leitura.
+- **Lote:** o app do ESP32 envia a fila em lotes e só a apaga depois do `200`. Itens inválidos voltam em `rejeitadas` e não travam o lote.
+
+As constantes (15 min, 7 dias, 5 min, 200 por lote) ficam em `api/src/config/regras.ts`.
+
 Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 a 125 °C, **exceto exatamente 85.00 e -127.00**, umidade 0 a 100, temperatura ambiente -10 a 60, gás 0 a 4095 (inteiro). O DS18B20 devolve 85.00 °C quando reinicia por queda de energia e -127.00 °C quando está desconectado, então essas leituras de falha são descartadas.
 
 ### Acesso pela internet e chave de acesso
@@ -104,6 +118,7 @@ Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 
 - `GET /health` não exige chave e serve para monitoramento.
 - No app, a chave e o endereço (IP local ou domínio HTTPS) ficam na aba **Ajustes**.
 - Roteiro para publicar gratuitamente em uma VM da Oracle Cloud, com HTTPS e backup: [`deploy/DEPLOY_ORACLE.md`](deploy/DEPLOY_ORACLE.md).
+- Roteiro para publicar com túnel gratuito (ngrok, sem cartão), com a API no seu PC com Windows: [`deploy/NGROK_WINDOWS.md`](deploy/NGROK_WINDOWS.md).
 
 ## 5. Rodar o app
 

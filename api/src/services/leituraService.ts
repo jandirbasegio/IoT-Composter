@@ -8,19 +8,41 @@ export interface Leitura {
   umidade_ambiente: number;
   temperatura_composteira: number;
   gas_amonia_raw: number;
+  /** Momento em que o sensor leu, em segundos desde 1970. Ausente = horário de chegada. */
+  lido_em?: number;
 }
 
-export async function salvarLeitura(l: Leitura): Promise<number> {
+export type ResultadoSalvar = { duplicada: false; id: number } | { duplicada: true };
+
+/**
+ * Salva a leitura. Uma leitura repetida (mesma composteira e mesmo segundo) não é erro: o
+ * ESP32 reenvia quando não recebe a resposta, então a API responde "duplicada" e segue.
+ */
+export async function salvarLeitura(l: Leitura): Promise<ResultadoSalvar> {
+  const comHorario = l.lido_em !== undefined;
   try {
     const [result] = await pool.execute<ResultSetHeader>(
-      `INSERT INTO leituras_sensores
-         (composteira_id, temperatura_ambiente, umidade_ambiente, temperatura_composteira, gas_amonia_raw)
-       VALUES (?, ?, ?, ?, ?)`,
-      [l.composteira_id, l.temperatura_ambiente, l.umidade_ambiente, l.temperatura_composteira, l.gas_amonia_raw],
+      comHorario
+        ? `INSERT INTO leituras_sensores
+             (composteira_id, temperatura_ambiente, umidade_ambiente, temperatura_composteira, gas_amonia_raw, data_hora)
+           VALUES (?, ?, ?, ?, ?, FROM_UNIXTIME(?))`
+        : `INSERT INTO leituras_sensores
+             (composteira_id, temperatura_ambiente, umidade_ambiente, temperatura_composteira, gas_amonia_raw)
+           VALUES (?, ?, ?, ?, ?)`,
+      [
+        l.composteira_id,
+        l.temperatura_ambiente,
+        l.umidade_ambiente,
+        l.temperatura_composteira,
+        l.gas_amonia_raw,
+        ...(comHorario ? [l.lido_em as number] : []),
+      ],
     );
-    return result.insertId;
+    return { duplicada: false, id: result.insertId };
   } catch (err) {
-    if ((err as { code?: string }).code === 'ER_NO_REFERENCED_ROW_2') {
+    const codigo = (err as { code?: string }).code;
+    if (codigo === 'ER_DUP_ENTRY') return { duplicada: true };
+    if (codigo === 'ER_NO_REFERENCED_ROW_2') {
       throw new RegraNegocioError(404, `Composteira ${l.composteira_id} não encontrada.`);
     }
     throw err;
