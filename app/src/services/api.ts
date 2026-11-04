@@ -63,6 +63,9 @@ export async function buscarLeituras(limite = 30): Promise<Leitura[]> {
     temperaturaComposteira: Number(l.temperatura_composteira),
     gasAmoniaRaw: l.gas_amonia_raw,
     dataHora: new Date(l.data_hora),
+    wifiRssi: l.wifi_rssi ?? null,
+    wifiQualidade: l.wifi_qualidade ?? null,
+    wifiPercentual: l.wifi_percentual ?? null,
   }));
 }
 

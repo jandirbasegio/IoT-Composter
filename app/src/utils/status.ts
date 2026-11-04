@@ -1,5 +1,5 @@
 import { colors } from '../theme';
-import type { NivelAlerta } from '../types';
+import type { NivelAlerta, QualidadeWifi } from '../types';
 
 export interface Status {
   nivel: NivelAlerta;
@@ -21,6 +21,18 @@ export function statusGas(raw: number): Status {
   if (raw > 1800) return { nivel: 'CRITICO', cor: colors.critico, rotulo: 'Crítico' };
   if (raw >= 1000) return { nivel: 'MEDIO', cor: colors.medio, rotulo: 'Atenção' };
   return NORMAL;
+}
+
+const WIFI: Record<QualidadeWifi, { cor: string; rotulo: string }> = {
+  EXCELENTE: { cor: colors.normal, rotulo: 'Excelente' },
+  BOA: { cor: colors.normal, rotulo: 'Boa' },
+  REGULAR: { cor: colors.medio, rotulo: 'Regular' },
+  FRACA: { cor: colors.critico, rotulo: 'Fraca' },
+  MUITO_FRACA: { cor: colors.critico, rotulo: 'Muito fraca' },
+};
+
+export function statusWifi(qualidade: QualidadeWifi): { cor: string; rotulo: string } {
+  return WIFI[qualidade];
 }
 
 export function formatarDataHora(d: Date): string {

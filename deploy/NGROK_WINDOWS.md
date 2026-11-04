@@ -4,7 +4,7 @@ Resultado: a API roda no seu PC e fica acessível de qualquer rede por um endere
 
 ```
 App / celular ──HTTPS──▶ ngrok (nuvem) ──túnel──▶ seu PC: API (porta 3000) ──▶ MySQL (local)
-ESP32 (mesma rede) ──HTTP──▶ IP do PC:3000 ───────────┘
+ESP32 ──HTTP──▶ ngrok (endpoint http://) ──┘   (ou, na mesma rede, IP do PC:3000)
 ```
 
 > Os planos e limites do ngrok mudam. Confira as condições atuais no site dele.
@@ -45,8 +45,8 @@ Ele tem a forma `algo-aleatorio.ngrok-free.app` (ou `.ngrok-free.dev`). **Anote-
 4. Garanta que o MySQL está rodando e que as migrações `init` a `06` foram aplicadas.
 
 ## 4. Subir tudo
-1. Abra `deploy\ngrok\iniciar-composteira.bat` e troque `SEU-DOMINIO.ngrok-free.app` pelo seu domínio.
-2. Dê dois cliques no arquivo. Ele inicia a API (janela minimizada) e depois o túnel.
+1. Troque o domínio pelo seu em `deploy\ngrok\endpoints.yml` (nas duas linhas `url:`) e em `deploy\ngrok\iniciar-composteira.bat`.
+2. Dê dois cliques no arquivo. Ele inicia a API (janela minimizada) e depois o túnel, com **dois endpoints** no mesmo domínio: `https://` para o app e `http://` para o ESP32.
 3. Teste de **outra rede** (o celular no 4G, por exemplo):
    ```bash
    curl https://SEU-DOMINIO.ngrok-free.app/health
@@ -73,9 +73,12 @@ O firmware (projeto PlatformIO `TCC_COMPOSTEIRA`) lê o endereço e a chave de `
 
 - **ESP32 na mesma rede do PC:** `#define API_HOST "IP_DO_PC"` (usa `http://IP:3000`). Libere a porta
   **3000** no Firewall do Windows para a rede privada. Continua funcionando se a internet cair.
-- **ESP32 em outra internet (granja):** `#define API_BASE_URL "https://SEU-DOMINIO.ngrok-free.app"`.
-  Para validar o certificado em campo, defina `TLS_VALIDAR_CERTIFICADO = true` em `config.h` e
-  `API_CA_CERT` em `secrets.h`.
+- **ESP32 em outra internet (granja):** `#define API_BASE_URL "http://SEU-DOMINIO.ngrok-free.app"`.
+  Usa o endpoint `http://` do túnel porque o handshake TLS da placa com o ngrok falha
+  (`SSL - The connection indicated an EOF`, -29312). **Atenção:** no HTTP a `x-api-key` viaja sem
+  criptografia; quem estiver no caminho pode lê-la. O app segue em HTTPS. Se conseguir fazer o
+  HTTPS funcionar na placa, use `https://` e, em campo, `TLS_VALIDAR_CERTIFICADO = true` em
+  `config.h` com `API_CA_CERT` em `secrets.h`.
 - Nos dois casos, `#define API_KEY "SUA_CHAVE"` (a mesma `API_KEY` da API).
 
 Se a internet cair, o ESP32 **guarda as leituras na flash e reenvia depois**, com o horário real de
@@ -89,7 +92,7 @@ Para a API voltar depois de uma queda de energia, o computador precisa reiniciar
 
 1. Crie a tarefa que roda o script ao entrar no Windows (PowerShell, ajuste o caminho se preciso):
    ```powershell
-   schtasks /Create /SC ONLOGON /TN "Composteira API" /TR "\"C:\IoT Composter\deploy\ngrok\iniciar-composteira.bat\"" /RL LIMITED
+   schtasks /Create /SC ONLOGON /TN "Composteira API" /TR "\"C:\Composter\deploy\ngrok\iniciar-composteira.bat\"" /RL LIMITED
    ```
 2. Evite que o PC entre em suspensão na tomada:
    ```powershell
@@ -110,6 +113,7 @@ Guarde o arquivo **fora** do computador (nuvem ou pendrive).
 |---|---|
 | App mostra "Sem conexão com a API" | PC desligado, túnel fechado, ou endereço digitado errado nos Ajustes. |
 | App mostra "Chave de acesso inválida" | A chave nos Ajustes é diferente da `API_KEY` do `.env`. Reinicie a API depois de mudar o `.env`. |
+| ESP32 mostra `HTTP -1` / `-29312` ou `Servidor redirecionou` | A URL é `https://` (o TLS da placa falha) ou o túnel subiu só com `ngrok http`, sem o endpoint `http://`. Use o `.bat` (ele usa `endpoints.yml`). Teste: `curl -I http://SEU-DOMINIO/api/composteiras` deve dar 401, não 307. |
 | `ERR_NGROK_...` no túnel | Authtoken não configurado, ou domínio diferente do criado no painel. |
 | API não sobe, "API_KEY muito curta" | A chave precisa ter pelo menos 16 caracteres. |
 | Botão "?" ou ciclos com erro 500 | Falta aplicar alguma migração SQL (`05` ou `06`). |

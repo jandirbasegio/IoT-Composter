@@ -7,7 +7,13 @@ export interface LeituraResponse {
   temperatura_composteira: string | number;
   gas_amonia_raw: number;
   data_hora: string;
+  // Sinal Wi-Fi do ESP32; null em leituras antigas ou de firmware que não o envia.
+  wifi_rssi?: number | null;
+  wifi_qualidade?: QualidadeWifi | null;
+  wifi_percentual?: number | null;
 }
+
+export type QualidadeWifi = 'EXCELENTE' | 'BOA' | 'REGULAR' | 'FRACA' | 'MUITO_FRACA';
 
 // Formato normalizado usado pela interface.
 export interface Leitura {
@@ -17,6 +23,11 @@ export interface Leitura {
   temperaturaComposteira: number;
   gasAmoniaRaw: number;
   dataHora: Date;
+  /** Sinal Wi-Fi em dBm (mais perto de 0 = melhor); null quando o ESP32 não informou. */
+  wifiRssi: number | null;
+  wifiQualidade: QualidadeWifi | null;
+  /** 0 a 100, para barras de sinal. */
+  wifiPercentual: number | null;
 }
 
 export interface RegistrarTokenPayload {

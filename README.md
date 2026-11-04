@@ -47,9 +47,10 @@ mysql -u root -p < api/sql/04_multi_composteiras.sql
 mysql -u root -p < api/sql/05_maturacao_concluido.sql
 mysql -u root -p < api/sql/06_encerramento_antecipado.sql
 mysql -u root -p < api/sql/07_leituras_idempotentes.sql
+mysql -u root -p < api/sql/08_wifi_rssi.sql
 ```
 
-Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`. O `07` remove leituras duplicadas (mesma composteira e mesmo segundo) e cria a chave única que torna o reenvio do ESP32 seguro.
+Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`. O `07` remove leituras duplicadas (mesma composteira e mesmo segundo) e cria a chave única que torna o reenvio do ESP32 seguro. O `08` adiciona `wifi_rssi` (sinal Wi-Fi em dBm, opcional) a `leituras_sensores`.
 
 ## 4. Rodar a API
 
@@ -97,6 +98,8 @@ Corpo esperado do ESP32 em `POST /api/leituras`:
 ```
 
 `composteira_id` é opcional: sem ele a leitura vai para a composteira 1 (firmwares antigos).
+
+`wifi_rssi` também é opcional: o ESP32 envia `WiFi.RSSI()` (inteiro em dBm, ex.: `-67`). Valores ausentes ou implausíveis (fora de -120 a -1, como o `0` sem conexão) são ignorados e a leitura é salva normalmente. `GET /api/leituras` devolve, além de `wifi_rssi`, os campos derivados `wifi_qualidade` (`EXCELENTE` ≥ -50, `BOA` ≥ -60, `REGULAR` ≥ -70, `FRACA` ≥ -80, `MUITO_FRACA`) e `wifi_percentual` (0 a 100); todos `null` quando o ESP32 não informou o sinal.
 
 ### Reenvio de leituras guardadas (store-and-forward)
 

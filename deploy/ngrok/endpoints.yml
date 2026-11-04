@@ -1,0 +1,14 @@
+# Endpoints do tunel da composteira (usado por iniciar-composteira.bat).
+# O https:// atende o app. O http:// existe so para o ESP32, cujo handshake TLS com o ngrok
+# falha (SSL -29312); no http a chave x-api-key viaja sem criptografia.
+# Troque o dominio pelo seu, igual ao do .bat.
+version: 3
+endpoints:
+  - name: api-https
+    url: https://schnapps-unmolded-duckling.ngrok-free.dev
+    upstream:
+      url: 3000
+  - name: api-http
+    url: http://schnapps-unmolded-duckling.ngrok-free.dev
+    upstream:
+      url: 3000

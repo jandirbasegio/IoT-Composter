@@ -1,6 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { pool } from '../config/db.js';
 import { RegraNegocioError } from '../errors.js';
+import { comQualidadeWifi } from '../utils/wifi.js';
 
 export interface Leitura {
   composteira_id: number;
@@ -8,6 +9,8 @@ export interface Leitura {
   umidade_ambiente: number;
   temperatura_composteira: number;
   gas_amonia_raw: number;
+  /** Intensidade do sinal Wi-Fi em dBm (negativo; mais perto de 0 = melhor). Ausente = não informado. */
+  wifi_rssi?: number;
   /** Momento em que o sensor leu, em segundos desde 1970. Ausente = horário de chegada. */
   lido_em?: number;
 }
@@ -24,17 +27,18 @@ export async function salvarLeitura(l: Leitura): Promise<ResultadoSalvar> {
     const [result] = await pool.execute<ResultSetHeader>(
       comHorario
         ? `INSERT INTO leituras_sensores
-             (composteira_id, temperatura_ambiente, umidade_ambiente, temperatura_composteira, gas_amonia_raw, data_hora)
-           VALUES (?, ?, ?, ?, ?, FROM_UNIXTIME(?))`
+             (composteira_id, temperatura_ambiente, umidade_ambiente, temperatura_composteira, gas_amonia_raw, wifi_rssi, data_hora)
+           VALUES (?, ?, ?, ?, ?, ?, FROM_UNIXTIME(?))`
         : `INSERT INTO leituras_sensores
-             (composteira_id, temperatura_ambiente, umidade_ambiente, temperatura_composteira, gas_amonia_raw)
-           VALUES (?, ?, ?, ?, ?)`,
+             (composteira_id, temperatura_ambiente, umidade_ambiente, temperatura_composteira, gas_amonia_raw, wifi_rssi)
+           VALUES (?, ?, ?, ?, ?, ?)`,
       [
         l.composteira_id,
         l.temperatura_ambiente,
         l.umidade_ambiente,
         l.temperatura_composteira,
         l.gas_amonia_raw,
+        l.wifi_rssi ?? null,
         ...(comHorario ? [l.lido_em as number] : []),
       ],
     );
@@ -49,7 +53,7 @@ export async function salvarLeitura(l: Leitura): Promise<ResultadoSalvar> {
   }
 }
 
-export async function ultimasLeituras(limite = 20, composteiraId?: number): Promise<RowDataPacket[]> {
+export async function ultimasLeituras(limite = 20, composteiraId?: number) {
   // LIMIT é interpolado (inteiro validado) pois prepared statements do mysql2 não aceitam LIMIT ?
   const n = Math.max(1, Math.floor(limite));
   const filtro = composteiraId === undefined ? '' : 'WHERE composteira_id = ?';
@@ -57,5 +61,5 @@ export async function ultimasLeituras(limite = 20, composteiraId?: number): Prom
     `SELECT * FROM leituras_sensores ${filtro} ORDER BY data_hora DESC, id DESC LIMIT ${n}`,
     composteiraId === undefined ? [] : [composteiraId],
   );
-  return rows;
+  return rows.map((r) => comQualidadeWifi(r as RowDataPacket & { wifi_rssi?: number | null }));
 }

@@ -20,6 +20,18 @@ export const LEITURA_FUTURO_TOLERANCIA_MIN = 5;
 /** Máximo de leituras por envio em lote. */
 export const LOTE_MAX_LEITURAS = 200;
 
+// --- Sinal Wi-Fi (RSSI informado pelo ESP32) ----------------------------------
+/** Faixa aceita para o RSSI em dBm. Fora dela (ex.: 0 sem conexão) o valor é descartado. */
+export const WIFI_RSSI_MIN_DBM = -120;
+export const WIFI_RSSI_MAX_DBM = -1;
+/** Faixas de qualidade, da melhor para a pior: vale a primeira cujo mínimo o RSSI alcança. */
+export const WIFI_RSSI_NIVEIS = [
+  { minDbm: -50, qualidade: 'EXCELENTE' },
+  { minDbm: -60, qualidade: 'BOA' },
+  { minDbm: -70, qualidade: 'REGULAR' },
+  { minDbm: -80, qualidade: 'FRACA' },
+] as const;
+
 // --- Maturação -----------------------------------------------------------------
 /** Prazo padrão da maturação (a coluna dias_estimados_maturacao nasce com este valor). */
 export const MATURACAO_DIAS_PADRAO = 30;

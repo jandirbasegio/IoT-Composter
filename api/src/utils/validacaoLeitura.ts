@@ -5,6 +5,7 @@ import {
   LOTE_MAX_LEITURAS,
 } from '../config/regras.js';
 import type { Leitura } from '../services/leituraService.js';
+import { lerWifiRssi } from './wifi.js';
 
 interface Faixa {
   min: number;
@@ -113,6 +114,9 @@ export function validarLeitura(
     else erros.push(r.erro);
   }
 
+  // Opcional e só diagnóstico: valor ausente ou implausível é ignorado, não derruba a leitura.
+  const wifiRssi = lerWifiRssi(dados.wifi_rssi);
+
   if (erros.length > 0) return { valida: false, erros };
   return {
     valida: true,
@@ -122,6 +126,7 @@ export function validarLeitura(
       umidade_ambiente: dados.umidade_ambiente as number,
       temperatura_composteira: dados.temperatura_composteira as number,
       gas_amonia_raw: dados.gas_amonia_raw as number,
+      ...(wifiRssi !== undefined ? { wifi_rssi: wifiRssi } : {}),
       ...(lidoEm !== undefined ? { lido_em: lidoEm } : {}),
     },
   };

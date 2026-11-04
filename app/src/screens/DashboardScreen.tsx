@@ -18,7 +18,7 @@ import { MaturacaoModal } from '../components/MaturacaoModal';
 import { useCiclo } from '../hooks/useCiclo';
 import { useLeituras } from '../hooks/useLeituras';
 import { colors } from '../theme';
-import { formatarDataHora, statusGas, statusTemperatura } from '../utils/status';
+import { formatarDataHora, statusGas, statusTemperatura, statusWifi } from '../utils/status';
 
 export function DashboardScreen() {
   const { leituras, loading, refreshing, erro, atualizar } = useLeituras();
@@ -62,11 +62,12 @@ export function DashboardScreen() {
 
   const statusTemp = ultima ? statusTemperatura(ultima.temperaturaComposteira) : null;
   const statusAmonia = ultima ? statusGas(ultima.gasAmoniaRaw) : null;
+  const wifi = ultima?.wifiRssi != null && ultima.wifiQualidade ? statusWifi(ultima.wifiQualidade) : null;
 
   const header = (
     <View>
       <View style={styles.hero}>
-        <Text style={styles.heroTitulo}>Composteira IoT</Text>
+        <Text style={styles.heroTitulo}>Composter</Text>
         <Text style={styles.heroSub}>
           {ultima ? `Atualizado em ${formatarDataHora(ultima.dataHora)}` : 'Aguardando leituras do sensor'}
         </Text>
@@ -116,6 +117,16 @@ export function DashboardScreen() {
               icone="💧"
               cor="#1976D2"
             />
+            {wifi && ultima.wifiRssi != null ? (
+              <DashboardCard
+                titulo="Sinal Wi-Fi"
+                valor={String(ultima.wifiRssi)}
+                unidade="dBm"
+                icone="📶"
+                cor={wifi.cor}
+                selo={wifi.rotulo}
+              />
+            ) : null}
           </View>
         ) : null}
 
