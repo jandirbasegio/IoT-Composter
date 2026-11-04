@@ -1,3 +1,5 @@
+import { EM_ANDAMENTO_DIAS_MAX, EM_ANDAMENTO_DIAS_MIN } from '../config/regras.js';
+
 const SEGUNDOS_DIA = 24 * 60 * 60;
 
 export function diasDecorridos(segundosDesdeFechamento: number): number {
@@ -30,3 +32,25 @@ export function decidirPrazo(
 
 /** Trava ATIVA -> MATURACAO (prazo de eliminação de patógenos). */
 export const decidirMaturacao = decidirPrazo;
+
+export type ResultadoDiasEmAndamento = { valido: true; dias?: number } | { valido: false; erro: string };
+
+/**
+ * Valida `dias_em_andamento` do fechamento da célula: há quantos dias a leira já compostava
+ * antes de usar o app. Ausente (ou null) = compostagem nova. Função pura.
+ */
+export function lerDiasEmAndamento(valor: unknown): ResultadoDiasEmAndamento {
+  if (valor === undefined || valor === null) return { valido: true };
+  if (
+    typeof valor !== 'number' ||
+    !Number.isInteger(valor) ||
+    valor < EM_ANDAMENTO_DIAS_MIN ||
+    valor > EM_ANDAMENTO_DIAS_MAX
+  ) {
+    return {
+      valido: false,
+      erro: `dias_em_andamento deve ser um inteiro entre ${EM_ANDAMENTO_DIAS_MIN} e ${EM_ANDAMENTO_DIAS_MAX}`,
+    };
+  }
+  return { valido: true, dias: valor };
+}

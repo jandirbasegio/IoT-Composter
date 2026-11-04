@@ -1,8 +1,8 @@
 import type { Request, Response } from 'express';
 import { leituraEhRecente, processarLeitura } from '../services/processamentoLeitura.js';
-import { salvarLeitura, ultimasLeituras, type Leitura } from '../services/leituraService.js';
+import { buscarLeituras, salvarLeitura, type Leitura } from '../services/leituraService.js';
 import { tratarErro } from '../utils/http.js';
-import { lerId } from '../utils/parametros.js';
+import { lerFiltroLeituras } from '../utils/filtroLeituras.js';
 import { validarLeitura, validarLote } from '../utils/validacaoLeitura.js';
 
 export async function criarLeitura(req: Request, res: Response) {
@@ -71,18 +71,11 @@ export async function criarLote(req: Request, res: Response) {
 }
 
 export async function listarLeituras(req: Request, res: Response) {
-  const pedido = Number(req.query.limite);
-  const limite = Number.isInteger(pedido) && pedido >= 1 ? Math.min(pedido, 200) : 20;
-
-  let composteiraId: number | undefined;
-  if (req.query.composteira_id !== undefined) {
-    const id = lerId(req.query.composteira_id);
-    if (id === null) return res.status(400).json({ erro: 'composteira_id inválido' });
-    composteiraId = id;
-  }
+  const pedido = lerFiltroLeituras(req.query);
+  if (!pedido.valido) return res.status(400).json({ erro: pedido.erro });
 
   try {
-    return res.json(await ultimasLeituras(limite, composteiraId));
+    return res.json(await buscarLeituras(pedido.filtro));
   } catch (err) {
     return tratarErro(err, res);
   }

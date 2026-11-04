@@ -6,6 +6,8 @@ export interface Ciclo {
   status: StatusCiclo;
   data_inicio: Date;
   data_fechamento: Date | null;
+  /** Compostagem em andamento: dias que a leira já tinha ao fechar no app (informado). null = nova. */
+  dias_em_andamento_ao_fechar: number | null;
   data_inicio_maturacao: Date | null;
   data_conclusao: Date | null;
   dias_estimados_compostagem: number | null;

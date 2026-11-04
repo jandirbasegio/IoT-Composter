@@ -10,6 +10,7 @@ import {
   decidirMaturacao,
   decidirPrazo,
   diasDecorridos,
+  lerDiasEmAndamento,
 } from '../src/utils/regrasCiclo.js';
 import { chaveValida } from '../src/middleware/autenticacao.js';
 import { validarLeitura } from '../src/utils/validacaoLeitura.js';
@@ -256,5 +257,22 @@ describe('chave de acesso da API', () => {
   test('rejeita chave ausente ou de tipo errado', () => {
     assert.equal(chaveValida(undefined, 'segredo-bem-longo-123'), false);
     assert.equal(chaveValida(['segredo-bem-longo-123'], 'segredo-bem-longo-123'), false);
+  });
+});
+
+describe('fechamento de compostagem em andamento', () => {
+  test('sem dias (ou null) é compostagem nova', () => {
+    assert.deepEqual(lerDiasEmAndamento(undefined), { valido: true });
+    assert.deepEqual(lerDiasEmAndamento(null), { valido: true });
+  });
+  test('aceita inteiros de 1 a 365', () => {
+    assert.deepEqual(lerDiasEmAndamento(1), { valido: true, dias: 1 });
+    assert.deepEqual(lerDiasEmAndamento(14), { valido: true, dias: 14 });
+    assert.deepEqual(lerDiasEmAndamento(365), { valido: true, dias: 365 });
+  });
+  test('recusa zero, negativos, frações, acima do máximo e texto', () => {
+    for (const v of [0, -3, 2.5, 366, '14', true, Number.NaN]) {
+      assert.equal(lerDiasEmAndamento(v).valido, false, String(v));
+    }
   });
 });

@@ -6,13 +6,15 @@ import { usePushNotifications } from './src/hooks/usePushNotifications';
 import { CiclosScreen } from './src/screens/CiclosScreen';
 import { ConfigScreen } from './src/screens/ConfigScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
+import { HistoricoScreen } from './src/screens/HistoricoScreen';
 import { type ConfigApi, carregarConfig } from './src/services/settings';
 import { colors } from './src/theme';
 
-type Aba = 'painel' | 'ciclos' | 'ajustes';
+type Aba = 'painel' | 'historico' | 'ciclos' | 'ajustes';
 
 const ABAS: { id: Aba; icone: string; rotulo: string }[] = [
   { id: 'painel', icone: '📊', rotulo: 'Painel' },
+  { id: 'historico', icone: '📅', rotulo: 'Histórico' },
   { id: 'ciclos', icone: '🐖', rotulo: 'Ciclos' },
   { id: 'ajustes', icone: '⚙️', rotulo: 'Ajustes' },
 ];
@@ -54,6 +56,9 @@ function Raiz() {
       <View style={styles.telas} key={versao}>
         <View style={esconder('painel')}>
           <DashboardScreen />
+        </View>
+        <View style={esconder('historico')}>
+          <HistoricoScreen ativa={aba === 'historico'} />
         </View>
         <View style={esconder('ciclos')}>
           <CiclosScreen ativa={aba === 'ciclos'} />

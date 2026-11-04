@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -11,8 +11,10 @@ import {
   Text,
   View,
 } from 'react-native';
+import { AvisoConexao } from '../components/AvisoConexao';
 import { FaseInfo } from '../components/FaseInfo';
-import { buscarAnimaisDoCiclo, buscarCiclos, mensagemDeErro } from '../services/api';
+import { buscarAnimaisDoCiclo, buscarCiclos, mensagemDeErro, motivoDaFalha } from '../services/api';
+import { lerCiclosSalvos, salvarCiclos } from '../services/cache';
 import { colors, shadow } from '../theme';
 import type { Ciclo, LancamentoAnimal, StatusCiclo } from '../types';
 import { formatarData, formatarPeso, previsaoTermino, rotuloAnimais } from '../utils/formato';
@@ -69,7 +71,9 @@ function CicloItem({ ciclo }: { ciclo: Ciclo }) {
       <Text style={styles.linha}>Início: {formatarDataHora(ciclo.dataInicio)}</Text>
       {ciclo.dataFechamento ? (
         <Text style={styles.linha}>
-          Fechamento: {formatarDataHora(ciclo.dataFechamento)}
+          {ciclo.diasEmAndamentoAoFechar
+            ? `Compostando desde: ${formatarData(ciclo.dataFechamento)} (já em andamento ao fechar)`
+            : `Fechamento: ${formatarDataHora(ciclo.dataFechamento)}`}
           {previsao ? ` · término previsto ${formatarData(previsao)}` : ''}
         </Text>
       ) : null}
@@ -101,20 +105,39 @@ export function CiclosScreen({ ativa }: { ativa: boolean }) {
   const [ciclos, setCiclos] = useState<Ciclo[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
+  const [falha, setFalha] = useState<string | null>(null);
+  const [doAparelho, setDoAparelho] = useState(false);
+  const respondeu = useRef(false);
 
-  const carregar = useCallback(async () => {
-    try {
-      setCiclos(await buscarCiclos());
-      setErro(null);
-    } catch (err) {
-      setErro(mensagemDeErro(err));
-    }
-  }, []);
+  // O estado só muda nos callbacks da resposta, nunca na hora da chamada: assim o efeito que
+  // dispara a primeira busca não provoca uma renderização extra em cascata.
+  const carregar = useCallback(
+    () =>
+      buscarCiclos().then(
+        (lista) => {
+          respondeu.current = true;
+          setCiclos(lista);
+          setFalha(null);
+          setDoAparelho(false);
+          void salvarCiclos(lista);
+        },
+        async (err: unknown) => {
+          setFalha(motivoDaFalha(err));
+          if (respondeu.current) return; // já há dados da API na tela
+          // Sem a API desde que o app abriu: mostra a última lista que ficou salva no aparelho.
+          const salvo = await lerCiclosSalvos();
+          if (salvo && !respondeu.current) {
+            setCiclos(salvo.dados);
+            setDoAparelho(true);
+          }
+        },
+      ),
+    [],
+  );
 
   // Recarrega sempre que a aba é aberta, para refletir o que mudou no painel.
   useEffect(() => {
-    if (ativa) carregar().finally(() => setLoading(false));
+    if (ativa) void carregar().finally(() => setLoading(false));
   }, [ativa, carregar]);
 
   const atualizar = async () => {
@@ -134,15 +157,21 @@ export function CiclosScreen({ ativa }: { ativa: boolean }) {
         }
         ListHeaderComponent={
           <View>
+            <AvisoConexao
+              motivo={falha}
+              detalhe={doAparelho ? 'mostrando os ciclos salvos no aparelho' : undefined}
+              style={styles.aviso}
+            />
             <Text style={styles.cabecalho}>Ciclos</Text>
-            {erro ? <Text style={styles.erro}>{erro}</Text> : null}
           </View>
         }
         ListEmptyComponent={
           loading ? (
             <ActivityIndicator color={colors.primaria} style={styles.carregando} />
           ) : (
-            <Text style={styles.vazio}>Nenhum ciclo registrado ainda.</Text>
+            <Text style={styles.vazio}>
+              {falha ? 'Não foi possível carregar os ciclos.' : 'Nenhum ciclo registrado ainda.'}
+            </Text>
           )
         }
         renderItem={({ item }) => <CicloItem ciclo={item} />}
@@ -159,6 +188,7 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
     gap: 12,
   },
+  aviso: { marginBottom: 8 },
   cabecalho: { fontSize: 26, fontWeight: '800', color: colors.texto, marginBottom: 8 },
   card: { backgroundColor: colors.superficie, borderRadius: 20, padding: 16, ...shadow },
   topo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

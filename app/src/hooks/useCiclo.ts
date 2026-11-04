@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import {
   adicionarAnimal,
@@ -10,22 +10,37 @@ import {
   lerPrazoNaoAtingido,
   mensagemDeErro,
 } from '../services/api';
+import { lerCicloSalvo, salvarCiclo } from '../services/cache';
 import type { Ciclo } from '../types';
 
 export function useCiclo() {
   const [ciclo, setCiclo] = useState<Ciclo | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const respondeu = useRef(false);
 
-  const recarregar = useCallback(async () => {
-    try {
-      setCiclo(await buscarCicloAtual());
-    } catch {
-      // Falha de rede já é sinalizada pelo carregamento das leituras.
-    }
-  }, []);
+  // O estado só muda nos callbacks da resposta, nunca na hora da chamada: assim o efeito que
+  // dispara a primeira busca não provoca uma renderização extra em cascata.
+  const recarregar = useCallback(
+    () =>
+      buscarCicloAtual().then(
+        (atual) => {
+          respondeu.current = true;
+          setCiclo(atual);
+          void salvarCiclo(atual);
+        },
+        () => {
+          // Falha de rede já é sinalizada pelo carregamento das leituras; fica o último ciclo conhecido.
+        },
+      ),
+    [],
+  );
 
   useEffect(() => {
-    recarregar();
+    // Sem a API, mostra o último ciclo conhecido em vez de "nenhum ciclo em andamento".
+    void lerCicloSalvo().then((salvo) => {
+      if (salvo && !respondeu.current) setCiclo(salvo.dados);
+    });
+    void recarregar();
   }, [recarregar]);
 
   /** Executa uma ação do ciclo, mostrando a mensagem da API em caso de erro. */
@@ -98,7 +113,18 @@ export function useCiclo() {
     iniciar: () => executar(iniciarCiclo),
     adicionar: (pesoKg: number, quantidade: number) =>
       executar(() => adicionarAnimal(pesoKg, quantidade)),
-    fechar: () => executar(fecharCelula),
+    fechar: (diasEmAndamento?: number) =>
+      executar(async () => {
+        const fechado = await fecharCelula(diasEmAndamento);
+        // Uma API antiga ignora os dias e fecha a célula com a data de agora: avisa em vez de calar.
+        if (diasEmAndamento !== undefined && fechado.diasEmAndamentoAoFechar === null) {
+          Alert.alert(
+            'Dias não registrados',
+            'A célula foi fechada, mas a API não registrou os dias de compostagem informados e a ' +
+              'contagem começou hoje. A API está desatualizada: recompile (cd api && pnpm build) e reinicie.',
+          );
+        }
+      }),
     maturar,
     esvaziar,
   };

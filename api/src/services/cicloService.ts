@@ -32,6 +32,11 @@ function paraCiclo(row: RowDataPacket): Ciclo {
   return {
     ...resto,
     patogenos_eliminados: Boolean(row.patogenos_eliminados),
+    // Ausente antes da migração 09.
+    dias_em_andamento_ao_fechar:
+      row.dias_em_andamento_ao_fechar === null || row.dias_em_andamento_ao_fechar === undefined
+        ? null
+        : Number(row.dias_em_andamento_ao_fechar),
     // NULL (não registrado) é diferente de false (cumpriu o prazo).
     encerrado_antes_do_prazo:
       row.encerrado_antes_do_prazo === null || row.encerrado_antes_do_prazo === undefined
@@ -237,8 +242,13 @@ export function adicionarAnimal(
   });
 }
 
-/** ENCHIMENTO -> ATIVA: inicia a contagem dos dias termofílicos (data_fechamento). */
-export function fecharCelula(composteiraId: number): Promise<Ciclo> {
+/**
+ * ENCHIMENTO -> ATIVA: inicia a contagem dos dias termofílicos (data_fechamento).
+ * `diasEmAndamento`: a leira já compostava havia esse tanto de dias (começou antes de usar o
+ * app). O fechamento é gravado esses dias atrás, para os prazos contarem o tempo já decorrido.
+ * O selo sanitário não muda: continua exigindo 72 h de leituras reais acima de 55 °C.
+ */
+export function fecharCelula(composteiraId: number, diasEmAndamento?: number): Promise<Ciclo> {
   return emTransacao(composteiraId, async (conn) => {
     const ciclo = await buscarCicloAberto(conn, composteiraId, true);
     if (!ciclo || ciclo.status !== 'ENCHIMENTO') {
@@ -251,10 +261,31 @@ export function fecharCelula(composteiraId: number): Promise<Ciclo> {
     if (Number(rows[0]?.total) === 0) {
       throw new RegraNegocioError(409, 'Adicione ao menos um animal antes de fechar a célula.');
     }
-    await conn.execute(
-      `UPDATE ciclos_compostagem SET status = 'ATIVA', data_fechamento = CURRENT_TIMESTAMP WHERE id = ?`,
-      [ciclo.id],
-    );
+    if (diasEmAndamento === undefined) {
+      await conn.execute(
+        `UPDATE ciclos_compostagem SET status = 'ATIVA', data_fechamento = CURRENT_TIMESTAMP WHERE id = ?`,
+        [ciclo.id],
+      );
+    } else {
+      try {
+        await conn.execute(
+          `UPDATE ciclos_compostagem
+              SET status = 'ATIVA', data_fechamento = CURRENT_TIMESTAMP - INTERVAL ? DAY,
+                  dias_em_andamento_ao_fechar = ?
+            WHERE id = ?`,
+          // Registrado para auditoria: esses dias foram informados pelo produtor, não medidos.
+          [diasEmAndamento, diasEmAndamento, ciclo.id],
+        );
+      } catch (err) {
+        if ((err as { code?: string }).code === 'ER_BAD_FIELD_ERROR') {
+          throw new RegraNegocioError(
+            500,
+            'Banco desatualizado: rode api/sql/09_compostagem_em_andamento.sql para registrar compostagens em andamento.',
+          );
+        }
+        throw err;
+      }
+    }
     return lerCiclo(conn, ciclo.id);
   });
 }

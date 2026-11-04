@@ -1,6 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { pool } from '../config/db.js';
 import { RegraNegocioError } from '../errors.js';
+import { consultaLeituras, type FiltroLeituras } from '../utils/filtroLeituras.js';
 import { comQualidadeWifi } from '../utils/wifi.js';
 
 export interface Leitura {
@@ -53,13 +54,9 @@ export async function salvarLeitura(l: Leitura): Promise<ResultadoSalvar> {
   }
 }
 
-export async function ultimasLeituras(limite = 20, composteiraId?: number) {
-  // LIMIT é interpolado (inteiro validado) pois prepared statements do mysql2 não aceitam LIMIT ?
-  const n = Math.max(1, Math.floor(limite));
-  const filtro = composteiraId === undefined ? '' : 'WHERE composteira_id = ?';
-  const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT * FROM leituras_sensores ${filtro} ORDER BY data_hora DESC, id DESC LIMIT ${n}`,
-    composteiraId === undefined ? [] : [composteiraId],
-  );
+/** Leituras da mais recente para a mais antiga, conforme o filtro (período, composteira, página). */
+export async function buscarLeituras(filtro: FiltroLeituras) {
+  const { sql, params } = consultaLeituras(filtro);
+  const [rows] = await pool.query<RowDataPacket[]>(sql, params);
   return rows.map((r) => comQualidadeWifi(r as RowDataPacket & { wifi_rssi?: number | null }));
 }

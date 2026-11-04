@@ -12,6 +12,7 @@ import {
 } from '../services/cicloService.js';
 import { tratarErro } from '../utils/http.js';
 import { lerId } from '../utils/parametros.js';
+import { lerDiasEmAndamento } from '../utils/regrasCiclo.js';
 
 /**
  * Composteira da requisição: `/composteiras/:composteiraId/...` usa o id da rota; as rotas
@@ -71,8 +72,12 @@ export async function postAdicionarAnimal(req: Request, res: Response) {
 export async function postFecharCelula(req: Request, res: Response) {
   const composteiraId = composteiraDaRota(req, res);
   if (composteiraId === null) return;
+
+  // Opcional: a leira já compostava havia N dias (começou antes de usar o app).
+  const emAndamento = lerDiasEmAndamento(req.body?.dias_em_andamento);
+  if (!emAndamento.valido) return res.status(400).json({ erro: emAndamento.erro });
   try {
-    return res.json(await fecharCelula(composteiraId));
+    return res.json(await fecharCelula(composteiraId, emAndamento.dias));
   } catch (err) {
     return tratarErro(err, res);
   }

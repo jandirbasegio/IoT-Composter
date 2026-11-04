@@ -48,9 +48,10 @@ mysql -u root -p < api/sql/05_maturacao_concluido.sql
 mysql -u root -p < api/sql/06_encerramento_antecipado.sql
 mysql -u root -p < api/sql/07_leituras_idempotentes.sql
 mysql -u root -p < api/sql/08_wifi_rssi.sql
+mysql -u root -p < api/sql/09_compostagem_em_andamento.sql
 ```
 
-Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`. O `07` remove leituras duplicadas (mesma composteira e mesmo segundo) e cria a chave única que torna o reenvio do ESP32 seguro. O `08` adiciona `wifi_rssi` (sinal Wi-Fi em dBm, opcional) a `leituras_sensores`.
+Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`. O `07` remove leituras duplicadas (mesma composteira e mesmo segundo) e cria a chave única que torna o reenvio do ESP32 seguro. O `08` adiciona `wifi_rssi` (sinal Wi-Fi em dBm, opcional) a `leituras_sensores`. O `09` adiciona `dias_em_andamento_ao_fechar`, que registra quantos dias a compostagem já tinha quando a célula foi fechada no app (compostagem em andamento).
 
 ## 4. Rodar a API
 
@@ -75,7 +76,7 @@ A API sobe em `http://localhost:3000`. Teste rápido: `http://localhost:3000/api
 |---|---|---|
 | POST | `/api/leituras` | Recebe a telemetria do ESP32 (valida faixas e descarta leituras de falha do sensor). Aceita `lido_em` (horário real da leitura). Leitura repetida responde **200** `{"duplicada": true}` |
 | POST | `/api/leituras/lote` | Várias leituras de uma vez (o ESP32 esvaziando a fila após uma queda de internet): `{"composteira_id": 1, "leituras": [{...,"lido_em": 1760000000}]}`. Até 200 por envio; responde `{recebidas, salvas, duplicadas, rejeitadas:[{indice, erros}]}` |
-| GET | `/api/leituras?limite=N&composteira_id=ID` | Últimas N leituras (padrão 20, máximo 200), opcionalmente de uma composteira |
+| GET | `/api/leituras?limite=N&composteira_id=ID&de=...&ate=...` | Leituras da mais recente para a mais antiga (padrão 20, máximo 200), opcionalmente de uma composteira. `de` (inclusive) e `ate` (exclusivo) filtram o período: segundos desde 1970 ou ISO 8601 com fuso. Para a próxima página, envie `antes` (data_hora da última leitura recebida) e `antes_id` (id dela) |
 | POST | `/api/tokens` | Cadastra o token de push do celular |
 | GET | `/api/composteiras` | Lista as composteiras |
 | POST | `/api/composteiras` | Cadastra uma composteira: `{"nome": "Composteira 2"}` |
@@ -84,7 +85,7 @@ A API sobe em `http://localhost:3000`. Teste rápido: `http://localhost:3000/api
 | GET | `/api/composteiras/:id/ciclos` | Histórico de ciclos da composteira |
 | POST | `/api/composteiras/:id/ciclos` | Inicia um ciclo (ENCHIMENTO) |
 | POST | `/api/composteiras/:id/ciclos/animais` | Adiciona animais: `{"peso_estimado_kg": 150, "quantidade": 20}` (`quantidade` opcional, padrão 1) |
-| POST | `/api/composteiras/:id/ciclos/fechar` | Fecha a célula (ENCHIMENTO → ATIVA) |
+| POST | `/api/composteiras/:id/ciclos/fechar` | Fecha a célula (ENCHIMENTO → ATIVA). Para uma compostagem que já estava em andamento, envie `{"dias_em_andamento": 14}` (inteiro de 1 a 365): o fechamento é registrado esses dias atrás |
 | POST | `/api/composteiras/:id/ciclos/maturacao` | Encerra a fase ativa (ATIVA → MATURACAO). Antes do prazo responde **403**; `{"force": true}` assume o risco. Aceita `{"dias_estimados_maturacao": 45}` (inteiro de 1 a 365, opcional; sem ele, 30 dias) |
 | POST | `/api/composteiras/:id/ciclos/esvaziar` | Esvazia a célula (MATURACAO → CONCLUIDO) e libera a composteira. Antes de 30 dias de maturação responde **403**; `{"force": true}` conclui com aviso |
 | GET | `/api/ciclos/:id/animais` | Lançamentos de animais de um ciclo |
@@ -271,6 +272,7 @@ A composteira fica **ocupada** em `ENCHIMENTO`, `ATIVA` e `MATURACAO`. Só volta
 - **Selo `patogenos_eliminados`:** vira `true` quando a leira ficou **72 horas seguidas acima de 55 °C**. A janela precisa estar toda coberta por leituras, sem nenhuma abaixo de 55 °C e sem buracos de telemetria maiores que 60 minutos (ESP32 offline não prova que a temperatura se manteve). Depois de concedido, não é revertido. Só é avaliado na fase ATIVA.
 - **ATIVA → MATURACAO:** só libera com `dias_decorridos >= dias_estimados_compostagem`. Antes disso a API responde **403** com "O tempo de eliminação de patógenos não foi atingido. Risco de contaminação."; o app oferece "Encerrar mesmo assim", que reenvia com `{"force": true}`. Ao entrar em maturação grava `data_inicio_maturacao` e o prazo da cura (`dias_estimados_maturacao`), que o produtor informa nesse momento (padrão 30).
 - **MATURACAO → CONCLUIDO (esvaziar):** só libera com `dias na maturação >= dias_estimados_maturacao` (o prazo informado ao iniciar a maturação, 30 por padrão). Antes disso responde **403**; `{"force": true}` conclui e devolve `encerrado_antes_do_prazo: true` com um aviso. Grava `data_conclusao` e `encerrado_antes_do_prazo` (`true` se foi forçado, `false` se cumpriu o prazo, `null` em ciclos anteriores ao registro). O app usa esse campo para avisar, no ciclo concluído, que o composto pode não ser seguro.
+- **Compostagem já em andamento:** ao fechar a célula, o app pergunta se a compostagem é nova ou já estava em andamento e, nesse caso, há quantos dias. A API grava `data_fechamento` esses dias atrás (a previsão de término, a trava ATIVA → MATURACAO e a janela de aquecimento passam a contá-los) e guarda o número em `dias_em_andamento_ao_fechar`, para ficar registrado que foram informados e não medidos. O selo sanitário não muda: continua exigindo 72 h de leituras reais acima de 55 °C.
 - Os dias estimados da fase ativa continuam pela fórmula da Embrapa: `7,42 × √(peso do maior animal)`.
 
 ### Alertas na fase MATURACAO
@@ -284,7 +286,7 @@ As constantes (4 h, 5 dias, 80 °C, 55 °C, 72 h, 60 min, 15 °C, 30 dias) ficam
 
 ## 7. Problemas comuns
 
-- **App mostra "Não foi possível carregar as leituras":** confira o `API_IP`, se a API está rodando, se estão na mesma rede e se o firewall libera a porta 3000.
+- **App mostra "⚠ Sem conexão com a API" no topo:** o app continua exibindo as últimas leituras e o ciclo salvos no celular, mas eles não estão sendo atualizados. Confira o endereço na aba Ajustes, se a API está rodando, se estão na mesma rede e se o firewall libera a porta 3000. O aviso some sozinho quando a API volta (o painel tenta de novo a cada 15 s).
 - **Erro de conexão com o MySQL na API:** revise o `api/.env` e se os scripts SQL foram executados.
 - **Push não chega:** confira se está usando o development build (não o Expo Go), se o `google-services.json` e a credencial FCM foram configurados, e se há uma linha na tabela `dispositivos_alertas`.
 - **Encerrar a fase ativa ou esvaziar a célula retorna 403:** o prazo (patógenos ou 30 dias de maturação) ainda não foi atingido. No app, escolha "Encerrar mesmo assim" se quiser assumir o risco.

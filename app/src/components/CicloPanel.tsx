@@ -136,8 +136,15 @@ export function CicloPanel({
           {ciclo.dataFechamento ? (
             <View style={styles.metricas}>
               <View>
-                <Text style={styles.rotulo}>Fechamento</Text>
-                <Text style={styles.metrica}>{formatarDataHora(ciclo.dataFechamento)}</Text>
+                {/* Fechamento informado (compostagem em andamento): a hora não significa nada. */}
+                <Text style={styles.rotulo}>
+                  {ciclo.diasEmAndamentoAoFechar ? 'Compostando desde' : 'Fechamento'}
+                </Text>
+                <Text style={styles.metrica}>
+                  {ciclo.diasEmAndamentoAoFechar
+                    ? formatarData(ciclo.dataFechamento)
+                    : formatarDataHora(ciclo.dataFechamento)}
+                </Text>
               </View>
               {previsao ? (
                 <View>
@@ -146,6 +153,13 @@ export function CicloPanel({
                 </View>
               ) : null}
             </View>
+          ) : null}
+
+          {ciclo.diasEmAndamentoAoFechar ? (
+            <Text style={styles.nota}>
+              Compostagem já em andamento: tinha {ciclo.diasEmAndamentoAoFechar}{' '}
+              {ciclo.diasEmAndamentoAoFechar === 1 ? 'dia' : 'dias'} quando a célula foi fechada no app.
+            </Text>
           ) : null}
 
           {ciclo.status === 'ATIVA' ? (
@@ -230,6 +244,7 @@ const styles = StyleSheet.create({
   descricao: { fontSize: 13, color: colors.textoSuave, marginTop: 8, lineHeight: 18 },
   metricas: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 28, rowGap: 10, marginTop: 14 },
   rotulo: { fontSize: 11, color: colors.textoSuave },
+  nota: { fontSize: 12, color: colors.textoSuave, marginTop: 10, lineHeight: 17 },
   metrica: { fontSize: 15, fontWeight: '700', color: colors.texto, marginTop: 2 },
   selo: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, marginTop: 14 },
   seloTexto: { fontSize: 12, fontWeight: '700' },

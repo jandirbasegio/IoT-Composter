@@ -41,6 +41,7 @@ export interface CicloResponse {
   status: StatusCiclo;
   data_inicio: string;
   data_fechamento: string | null;
+  dias_em_andamento_ao_fechar?: number | null;
   data_inicio_maturacao?: string | null;
   data_conclusao?: string | null;
   dias_estimados_maturacao?: number;
@@ -58,6 +59,11 @@ export interface Ciclo {
   status: StatusCiclo;
   dataInicio: Date;
   dataFechamento: Date | null;
+  /**
+   * Compostagem que já estava em andamento ao fechar a célula: dias informados pelo produtor.
+   * Nesse caso dataFechamento foi recuada esses dias. null = compostagem nova.
+   */
+  diasEmAndamentoAoFechar: number | null;
   dataInicioMaturacao: Date | null;
   dataConclusao: Date | null;
   /** Prazo mínimo da maturação (30 dias por padrão). */

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,8 +10,10 @@ import {
   View,
 } from 'react-native';
 import { AddAnimalModal } from '../components/AddAnimalModal';
+import { AvisoConexao } from '../components/AvisoConexao';
 import { CicloPanel } from '../components/CicloPanel';
 import { DashboardCard } from '../components/DashboardCard';
+import { FechamentoModal } from '../components/FechamentoModal';
 import { TendenciaChart } from '../components/TendenciaChart';
 import { HistoryList } from '../components/HistoryList';
 import { MaturacaoModal } from '../components/MaturacaoModal';
@@ -21,26 +23,28 @@ import { colors } from '../theme';
 import { formatarDataHora, statusGas, statusTemperatura, statusWifi } from '../utils/status';
 
 export function DashboardScreen() {
-  const { leituras, loading, refreshing, erro, atualizar } = useLeituras();
+  const { leituras, loading, refreshing, falha, atualizadoEm, atualizar } = useLeituras();
   const ciclo = useCiclo();
+  const recarregarCiclo = ciclo.recarregar;
   const [modalAnimal, setModalAnimal] = useState(false);
   const [modalMaturacao, setModalMaturacao] = useState(false);
+  const [modalFechamento, setModalFechamento] = useState(false);
   const [ultima, ...anteriores] = leituras;
   const cronologicas = [...leituras].reverse();
+
+  // Quando a API volta, atualiza também o ciclo (que não é consultado a cada 15 s como as leituras).
+  const estavaSemConexao = useRef(false);
+  useEffect(() => {
+    if (falha) estavaSemConexao.current = true;
+    else if (estavaSemConexao.current) {
+      estavaSemConexao.current = false;
+      void recarregarCiclo();
+    }
+  }, [falha, recarregarCiclo]);
 
   const atualizarTudo = async () => {
     await Promise.all([atualizar(), ciclo.recarregar()]);
   };
-
-  const confirmarFechamento = () =>
-    Alert.alert(
-      'Fechar célula?',
-      'Depois de fechada, não será possível adicionar animais e a contagem dos dias começa.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        { text: 'Fechar célula', onPress: () => void ciclo.fechar() },
-      ],
-    );
 
   const confirmarEsvaziamento = () =>
     Alert.alert(
@@ -67,6 +71,11 @@ export function DashboardScreen() {
   const header = (
     <View>
       <View style={styles.hero}>
+        <AvisoConexao
+          motivo={falha}
+          detalhe={atualizadoEm ? `dados salvos em ${formatarDataHora(atualizadoEm)}` : undefined}
+          style={styles.aviso}
+        />
         <Text style={styles.heroTitulo}>Composter</Text>
         <Text style={styles.heroSub}>
           {ultima ? `Atualizado em ${formatarDataHora(ultima.dataHora)}` : 'Aguardando leituras do sensor'}
@@ -74,14 +83,12 @@ export function DashboardScreen() {
       </View>
 
       <View style={styles.conteudo}>
-        {erro ? <Text style={styles.erro}>{erro}</Text> : null}
-
         <CicloPanel
           ciclo={ciclo.ciclo}
           ocupado={ciclo.ocupado}
           onIniciar={() => void ciclo.iniciar()}
           onAdicionarAnimal={() => setModalAnimal(true)}
-          onFechar={confirmarFechamento}
+          onFechar={() => setModalFechamento(true)}
           onMaturar={() => setModalMaturacao(true)}
           onEsvaziar={confirmarEsvaziamento}
         />
@@ -152,6 +159,16 @@ export function DashboardScreen() {
         <HistoryList leituras={anteriores} refreshing={refreshing} onRefresh={atualizarTudo} header={header} />
       </SafeAreaView>
 
+      <FechamentoModal
+        visivel={modalFechamento}
+        diasEstimados={ciclo.ciclo?.diasEstimados ?? null}
+        onCancelar={() => setModalFechamento(false)}
+        onConfirmar={(diasEmAndamento) => {
+          setModalFechamento(false);
+          void ciclo.fechar(diasEmAndamento);
+        }}
+      />
+
       <MaturacaoModal
         visivel={modalMaturacao}
         onCancelar={() => setModalMaturacao(false)}
@@ -184,9 +201,9 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,
   },
+  aviso: { marginBottom: 10 },
   heroTitulo: { fontSize: 28, fontWeight: '800', color: '#fff' },
   heroSub: { fontSize: 13, color: '#C8E6C9', marginTop: 4 },
   conteudo: { paddingHorizontal: 16, marginTop: -36, gap: 14 },
-  erro: { backgroundColor: '#FDECEA', color: '#B71C1C', padding: 12, borderRadius: 14 },
   grade: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
 });

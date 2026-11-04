@@ -32,6 +32,11 @@ export const WIFI_RSSI_NIVEIS = [
   { minDbm: -80, qualidade: 'FRACA' },
 ] as const;
 
+// --- Compostagem em andamento ---------------------------------------------------
+/** Limites para os dias que a leira já compostava quando a célula foi fechada no app. */
+export const EM_ANDAMENTO_DIAS_MIN = 1;
+export const EM_ANDAMENTO_DIAS_MAX = 365;
+
 // --- Maturação -----------------------------------------------------------------
 /** Prazo padrão da maturação (a coluna dias_estimados_maturacao nasce com este valor). */
 export const MATURACAO_DIAS_PADRAO = 30;
