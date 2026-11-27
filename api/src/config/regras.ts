@@ -10,6 +10,19 @@ export const JANELA_AQUECIMENTO_DIAS = 5;
 /** Acima disto há risco de combustão espontânea (alerta crítico, ignora o anti-spam). */
 export const TEMP_COMBUSTAO_C = 80;
 
+// --- Gás (MQ-135, valor bruto do ADC de 0 a 4095) -----------------------------------
+/**
+ * Faixas calibradas na leira: com bastante gás o sensor marca em média 140. Da mais alta para a
+ * mais baixa, vale a primeira cujo mínimo o valor alcança; abaixo da última, DESPREZIVEL (sem
+ * gás: o valor é salvo, mas não gera alerta). CRITICO e MEDIO disparam alerta. O app recebe o
+ * nível pronto (campo gas_nivel), então mudar aqui não exige gerar o app de novo.
+ */
+export const GAS_NIVEIS = [
+  { minRaw: 130, nivel: 'CRITICO' }, // extremamente alto: "Decomposição anaeróbica"
+  { minRaw: 80, nivel: 'MEDIO' }, // médio: "Fuga de amônia"
+  { minRaw: 40, nivel: 'BAIXO' }, // baixo: sem alerta
+] as const;
+
 // --- Leituras reenviadas (ESP32 guarda e reenvia depois de uma queda de internet) ---
 /** Leituras mais antigas que isto não geram push (descrevem o passado). */
 export const LEITURA_ALERTA_IDADE_MAX_MIN = 15;

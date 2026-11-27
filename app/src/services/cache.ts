@@ -25,7 +25,7 @@ const data = (v: unknown) => new Date(v as string);
 const dataOuNull = (v: unknown) => (v ? new Date(v as string) : null);
 
 function reviverLeitura(l: Leitura): Leitura {
-  return { ...l, dataHora: data(l.dataHora) };
+  return { ...l, dataHora: data(l.dataHora), gasNivel: l.gasNivel ?? null }; // ausente em caches antigos
 }
 
 function reviverCiclo(c: Ciclo): Ciclo {

@@ -1,11 +1,14 @@
 // Formato bruto retornado por GET /api/leituras.
 // O mysql2 devolve colunas DECIMAL como string, por isso os campos aceitam os dois tipos.
+// Sensor null = sem leitura (com problema ou desconectado).
 export interface LeituraResponse {
   id: number;
-  temperatura_ambiente: string | number;
-  umidade_ambiente: string | number;
-  temperatura_composteira: string | number;
-  gas_amonia_raw: number;
+  temperatura_ambiente: string | number | null;
+  umidade_ambiente: string | number | null;
+  temperatura_composteira: string | number | null;
+  gas_amonia_raw: number | null;
+  // Nível do gás calculado pela API (faixas em api/src/config/regras.ts); null sem leitura.
+  gas_nivel?: NivelGas | null;
   data_hora: string;
   // Sinal Wi-Fi do ESP32; null em leituras antigas ou de firmware que não o envia.
   wifi_rssi?: number | null;
@@ -15,13 +18,19 @@ export interface LeituraResponse {
 
 export type QualidadeWifi = 'EXCELENTE' | 'BOA' | 'REGULAR' | 'FRACA' | 'MUITO_FRACA';
 
+/** DESPREZIVEL = abaixo da menor faixa: sem gás, valor desconsiderado. */
+export type NivelGas = 'CRITICO' | 'MEDIO' | 'BAIXO' | 'DESPREZIVEL';
+
 // Formato normalizado usado pela interface.
 export interface Leitura {
   id: number;
-  temperaturaAmbiente: number;
-  umidadeAmbiente: number;
-  temperaturaComposteira: number;
-  gasAmoniaRaw: number;
+  /** Sensores: null = sem leitura (sensor com problema ou desconectado). */
+  temperaturaAmbiente: number | null;
+  umidadeAmbiente: number | null;
+  temperaturaComposteira: number | null;
+  gasAmoniaRaw: number | null;
+  /** Vem pronto da API; null com o sensor sem leitura (ou API antiga, sem o campo). */
+  gasNivel: NivelGas | null;
   dataHora: Date;
   /** Sinal Wi-Fi em dBm (mais perto de 0 = melhor); null quando o ESP32 não informou. */
   wifiRssi: number | null;
@@ -94,4 +103,4 @@ export interface LancamentoAnimal {
   dataAdicao: Date;
 }
 
-export type NivelAlerta = 'NORMAL' | 'BAIXO' | 'MEDIO' | 'CRITICO';
+export type NivelAlerta = 'NORMAL' | 'BAIXO' | 'MEDIO' | 'CRITICO' | 'SEM_LEITURA';

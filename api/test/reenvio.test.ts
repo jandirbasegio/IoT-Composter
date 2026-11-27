@@ -86,7 +86,7 @@ describe('lote de leituras', () => {
       {
         leituras: [
           corpo({ lido_em: segundos('2026-10-10T14:00:00Z') }),
-          corpo({ temperatura_composteira: 85, lido_em: segundos('2026-10-10T14:01:00Z') }),
+          corpo({ temperatura_composteira: 200, lido_em: segundos('2026-10-10T14:01:00Z') }),
           corpo({ lido_em: segundos('2026-10-10T14:02:00Z') }),
         ],
       },

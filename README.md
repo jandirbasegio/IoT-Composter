@@ -49,9 +49,10 @@ mysql -u root -p < api/sql/06_encerramento_antecipado.sql
 mysql -u root -p < api/sql/07_leituras_idempotentes.sql
 mysql -u root -p < api/sql/08_wifi_rssi.sql
 mysql -u root -p < api/sql/09_compostagem_em_andamento.sql
+mysql -u root -p < api/sql/10_sensor_sem_leitura.sql
 ```
 
-Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`. O `07` remove leituras duplicadas (mesma composteira e mesmo segundo) e cria a chave única que torna o reenvio do ESP32 seguro. O `08` adiciona `wifi_rssi` (sinal Wi-Fi em dBm, opcional) a `leituras_sensores`. O `09` adiciona `dias_em_andamento_ao_fechar`, que registra quantos dias a compostagem já tinha quando a célula foi fechada no app (compostagem em andamento).
+Isso cria o banco `db_composteira` e as tabelas `leituras_sensores`, `dispositivos_alertas`, `ciclos_compostagem`, `eventos_animais` e `composteiras`. Os scripts `03` e `04` são migrações de uma execução só: se o banco já tinha os anteriores, rode apenas os que faltam. O `04` exige **MySQL 8** e cria a "Composteira 1" (id 1), que recebe os ciclos e leituras já existentes. O `05` adiciona o estado `CONCLUIDO` e os campos da maturação; se você usa o MySQL Workbench, rode as instruções uma a uma. O `06` adiciona `encerrado_antes_do_prazo`, que registra para auditoria se o ciclo foi concluído com `force`. O `07` remove leituras duplicadas (mesma composteira e mesmo segundo) e cria a chave única que torna o reenvio do ESP32 seguro. O `08` adiciona `wifi_rssi` (sinal Wi-Fi em dBm, opcional) a `leituras_sensores`. O `09` adiciona `dias_em_andamento_ao_fechar`, que registra quantos dias a compostagem já tinha quando a célula foi fechada no app (compostagem em andamento). O `10` permite gravar um sensor sem leitura (`NULL`) em `leituras_sensores`.
 
 ## 4. Rodar a API
 
@@ -100,6 +101,19 @@ Corpo esperado do ESP32 em `POST /api/leituras`:
 
 `composteira_id` é opcional: sem ele a leitura vai para a composteira 1 (firmwares antigos).
 
+**Sensor com problema ou desconectado:** o ESP32 envia o campo daquele sensor vazio: `null`, `""` ou sem o campo. A API grava `NULL` só nesse sensor e salva os outros normalmente. Exemplo com o DS18B20 desconectado:
+
+```json
+{"composteira_id": 1, "temperatura_ambiente": 26.5, "umidade_ambiente": 60.1, "temperatura_composteira": null, "gas_amonia_raw": 1240}
+```
+
+- Use `null` (o ArduinoJson já grava assim um `NaN` do DHT22). `"temperatura_composteira": ,` sem valor não é JSON válido e a API responde 400.
+- `0` continua sendo um valor medido, não "vazio".
+- Os códigos de falha do DS18B20 (85.00 e -127.00) também viram sensor sem leitura.
+- Um sensor sem leitura não gera alerta e não conta para o selo sanitário: o tempo sem a temperatura da leira conta como buraco na janela de 72 h. Na maturação, o alerta de reativação precisa da temperatura do ar.
+- Se todos os sensores vierem vazios, a leitura é recusada com 400 (não haveria nada a salvar).
+- No app, o sensor aparece como "Sem leitura" (valor "—") no painel e no histórico.
+
 `wifi_rssi` também é opcional: o ESP32 envia `WiFi.RSSI()` (inteiro em dBm, ex.: `-67`). Valores ausentes ou implausíveis (fora de -120 a -1, como o `0` sem conexão) são ignorados e a leitura é salva normalmente. `GET /api/leituras` devolve, além de `wifi_rssi`, os campos derivados `wifi_qualidade` (`EXCELENTE` ≥ -50, `BOA` ≥ -60, `REGULAR` ≥ -70, `FRACA` ≥ -80, `MUITO_FRACA`) e `wifi_percentual` (0 a 100); todos `null` quando o ESP32 não informou o sinal.
 
 ### Reenvio de leituras guardadas (store-and-forward)
@@ -114,7 +128,7 @@ Quando a internet cai, o ESP32 guarda as leituras na flash e as reenvia depois. 
 
 As constantes (15 min, 7 dias, 5 min, 200 por lote) ficam em `api/src/config/regras.ts`.
 
-Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 a 125 °C, **exceto exatamente 85.00 e -127.00**, umidade 0 a 100, temperatura ambiente -10 a 60, gás 0 a 4095 (inteiro). O DS18B20 devolve 85.00 °C quando reinicia por queda de energia e -127.00 °C quando está desconectado, então essas leituras de falha são descartadas.
+Faixas aceitas (fora delas, a API responde 400): temperatura da composteira -10 a 125 °C, umidade 0 a 100, temperatura ambiente -10 a 60, gás 0 a 4095 (inteiro). O DS18B20 devolve 85.00 °C quando reinicia por queda de energia e -127.00 °C quando está desconectado; esses dois valores viram "sem leitura" só na temperatura da composteira, e o resto da leitura é salvo.
 
 ### Acesso pela internet e chave de acesso
 
@@ -250,9 +264,12 @@ Se tudo estiver certo, o celular recebe dois alertas (superaquecimento e decompo
 | | > 65 a 70 °C | Médio |
 | | > 70 °C | Crítico |
 | | > 80 °C ("Risco de Combustão Espontânea") | Crítico, **ignora o anti-spam** |
-| Amônia (MQ-135) | 1000 a 1800 | Médio |
-| | > 1800 | Crítico |
+| Amônia (MQ-135, valor bruto) | < 40 | Desprezível (sem gás): salvo, sem alerta |
+| | 40 a 79 | Baixo: sem alerta |
+| | 80 a 129 | Médio ("Fuga de amônia") |
+| | 130 ou mais | Crítico ("Decomposição anaeróbica") |
 
+- **Faixas do gás:** calibradas na leira (com bastante gás o sensor marca em média 140). Ficam em `GAS_NIVEIS`, em `api/src/config/regras.ts`. `GET /api/leituras` devolve o nível pronto em `gas_nivel` (`CRITICO`, `MEDIO`, `BAIXO`, `DESPREZIVEL`; `null` com o sensor sem leitura), e o app só o exibe. Para recalibrar, mude os números e reinicie a API: não precisa gerar o app de novo.
 - **Anti-spam de 4 horas**, controlado no banco por ciclo (`ultimo_alerta_temperatura` e `ultimo_alerta_amonia`): sobrevive a reinício da API e vale por ciclo. Entre 40 e 65 °C não há alerta.
 - **Janela de aquecimento:** nos 5 primeiros dias depois de fechar a célula a leira ainda está esquentando, então "temperatura baixa" não é avaliada.
 - **Combustão (> 80 °C):** substitui o alerta de superaquecimento e é reenviado a cada leitura enquanto durar.
@@ -291,5 +308,5 @@ As constantes (4 h, 5 dias, 80 °C, 55 °C, 72 h, 60 min, 15 °C, 30 dias) ficam
 - **Push não chega:** confira se está usando o development build (não o Expo Go), se o `google-services.json` e a credencial FCM foram configurados, e se há uma linha na tabela `dispositivos_alertas`.
 - **Encerrar a fase ativa ou esvaziar a célula retorna 403:** o prazo (patógenos ou 30 dias de maturação) ainda não foi atingido. No app, escolha "Encerrar mesmo assim" se quiser assumir o risco.
 - **Iniciar ciclo retorna 409:** a composteira ainda está ocupada (ENCHIMENTO, ATIVA ou MATURACAO). Esvazie a célula primeiro.
-- **Leitura rejeitada com 400 e temperatura 85.00:** é o reset do DS18B20 por queda de energia. Verifique a alimentação do sensor.
+- **Temperatura da composteira "Sem leitura" no app:** o DS18B20 está desconectado (o ESP32 enviou vazio ou -127.00) ou reiniciou por queda de energia (85.00). Verifique a fiação e a alimentação do sensor.
 - **Adicionar animal retorna 409:** só é permitido com a célula em ENCHIMENTO. Com a célula ATIVA, adicionar zeraria a quarentena sanitária.

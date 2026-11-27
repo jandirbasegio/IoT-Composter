@@ -20,7 +20,14 @@ import { MaturacaoModal } from '../components/MaturacaoModal';
 import { useCiclo } from '../hooks/useCiclo';
 import { useLeituras } from '../hooks/useLeituras';
 import { colors } from '../theme';
-import { formatarDataHora, statusGas, statusTemperatura, statusWifi } from '../utils/status';
+import {
+  SEM_LEITURA,
+  formatarDataHora,
+  formatarSensor,
+  statusGas,
+  statusTemperatura,
+  statusWifi,
+} from '../utils/status';
 
 export function DashboardScreen() {
   const { leituras, loading, refreshing, falha, atualizadoEm, atualizar } = useLeituras();
@@ -65,7 +72,9 @@ export function DashboardScreen() {
   }
 
   const statusTemp = ultima ? statusTemperatura(ultima.temperaturaComposteira) : null;
-  const statusAmonia = ultima ? statusGas(ultima.gasAmoniaRaw) : null;
+  const statusAmonia = ultima ? statusGas(ultima) : null;
+  // O nível do gás vem da API por leitura, então a cor de cada barra sai da leitura, não do valor.
+  const coresGas = cronologicas.map((l) => statusGas(l).cor);
   const wifi = ultima?.wifiRssi != null && ultima.wifiQualidade ? statusWifi(ultima.wifiQualidade) : null;
 
   const header = (
@@ -97,32 +106,34 @@ export function DashboardScreen() {
           <View style={styles.grade}>
             <DashboardCard
               titulo="Temp. composteira"
-              valor={ultima.temperaturaComposteira.toFixed(1)}
-              unidade="°C"
+              valor={formatarSensor(ultima.temperaturaComposteira, 1)}
+              unidade={ultima.temperaturaComposteira === null ? undefined : '°C'}
               icone="🔥"
               cor={statusTemp.cor}
               selo={statusTemp.nivel === 'NORMAL' ? undefined : statusTemp.rotulo}
             />
             <DashboardCard
               titulo="Amônia (raw)"
-              valor={String(ultima.gasAmoniaRaw)}
+              valor={formatarSensor(ultima.gasAmoniaRaw, 0)}
               icone="☁️"
               cor={statusAmonia.cor}
-              selo={statusAmonia.nivel === 'NORMAL' ? undefined : statusAmonia.rotulo}
+              selo={statusAmonia.rotulo}
             />
             <DashboardCard
               titulo="Temp. ambiente"
-              valor={ultima.temperaturaAmbiente.toFixed(1)}
-              unidade="°C"
+              valor={formatarSensor(ultima.temperaturaAmbiente, 1)}
+              unidade={ultima.temperaturaAmbiente === null ? undefined : '°C'}
               icone="🌡️"
-              cor="#EF8A00"
+              cor={ultima.temperaturaAmbiente === null ? SEM_LEITURA.cor : '#EF8A00'}
+              selo={ultima.temperaturaAmbiente === null ? SEM_LEITURA.rotulo : undefined}
             />
             <DashboardCard
               titulo="Umidade"
-              valor={ultima.umidadeAmbiente.toFixed(1)}
-              unidade="%"
+              valor={formatarSensor(ultima.umidadeAmbiente, 1)}
+              unidade={ultima.umidadeAmbiente === null ? undefined : '%'}
               icone="💧"
-              cor="#1976D2"
+              cor={ultima.umidadeAmbiente === null ? SEM_LEITURA.cor : '#1976D2'}
+              selo={ultima.umidadeAmbiente === null ? SEM_LEITURA.rotulo : undefined}
             />
             {wifi && ultima.wifiRssi != null ? (
               <DashboardCard
@@ -147,7 +158,7 @@ export function DashboardScreen() {
         <TendenciaChart
           titulo="Amônia (raw)"
           valores={cronologicas.map((l) => l.gasAmoniaRaw)}
-          corDe={(v) => statusGas(v).cor}
+          corDe={(_, i) => coresGas[i] ?? colors.normal}
         />
       </View>
     </View>

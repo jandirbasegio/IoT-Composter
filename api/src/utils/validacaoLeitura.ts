@@ -19,15 +19,26 @@ type CampoNumerico =
   | 'temperatura_ambiente'
   | 'gas_amonia_raw';
 
-// Limites físicos dos sensores (descartam, por exemplo, o -127 do DS18B20 desconectado).
+// Limites físicos dos sensores: um valor fora deles é dado corrompido e recusa a leitura.
 const FAIXAS: Record<CampoNumerico, Faixa> = {
-  temperatura_composteira: { min: -10, max: 125 }, // DS18B20 (faixa do sensor; 85,00 tratado à parte)
+  temperatura_composteira: { min: -10, max: 125 }, // DS18B20 (faixa do sensor; 85,00 e -127 tratados à parte)
   umidade_ambiente: { min: 0, max: 100 }, // DHT22
   temperatura_ambiente: { min: -10, max: 60 }, // DHT22
   gas_amonia_raw: { min: 0, max: 4095, inteiro: true }, // MQ-135, ADC de 12 bits
 };
 
-/** O DS18B20 devolve exatamente 85,00 °C no reset por queda de energia e -127 desconectado. */
+/**
+ * Sensor com problema ou desconectado: o ESP32 envia o campo vazio (null, "" ou sem o campo).
+ * O ArduinoJson também grava como null o NaN que o DHT22 devolve quando falha.
+ */
+function ehVazio(valor: unknown): boolean {
+  return valor === undefined || valor === null || (typeof valor === 'string' && valor.trim() === '');
+}
+
+/**
+ * O DS18B20 devolve exatamente 85,00 °C no reset por queda de energia e -127 desconectado.
+ * Valem como sensor sem leitura, igual ao campo vazio.
+ */
 const TEMPERATURAS_DE_FALHA_DS18B20 = [85, -127];
 
 /** Compara no mesmo grão do banco (DECIMAL(5,2)): 84,996 também vira 85,00 ao ser salvo. */
@@ -85,20 +96,32 @@ export function validarLeitura(
   const dados = (body ?? {}) as Record<string, unknown>;
   const erros: string[] = [];
 
+  // null = sensor sem leitura: os outros sensores da mesma leitura continuam valendo.
+  const sensores: Record<CampoNumerico, number | null> = {
+    temperatura_composteira: null,
+    umidade_ambiente: null,
+    temperatura_ambiente: null,
+    gas_amonia_raw: null,
+  };
   for (const [campo, faixa] of Object.entries(FAIXAS) as [CampoNumerico, Faixa][]) {
     const valor = dados[campo];
+    if (ehVazio(valor)) continue;
     if (typeof valor !== 'number' || !Number.isFinite(valor)) {
-      erros.push(`${campo}: deve ser um número`);
+      erros.push(`${campo}: deve ser um número, ou vazio quando o sensor está sem leitura`);
+    } else if (campo === 'temperatura_composteira' && ehTemperaturaDeFalha(valor)) {
+      // Antes da faixa: o -127 fica abaixo dela, mas é falha do sensor, não dado corrompido.
+      continue;
     } else if (valor < faixa.min || valor > faixa.max) {
       erros.push(`${campo}: ${valor} fora da faixa permitida (${faixa.min} a ${faixa.max})`);
     } else if (faixa.inteiro && !Number.isInteger(valor)) {
       erros.push(`${campo}: deve ser inteiro`);
-    } else if (campo === 'temperatura_composteira' && ehTemperaturaDeFalha(valor)) {
-      erros.push(
-        'temperatura_composteira: 85.00 (reset do DS18B20 por queda de energia) e -127.00 ' +
-          '(sensor desconectado) são leituras de falha e foram descartadas',
-      );
+    } else {
+      sensores[campo] = valor;
     }
+  }
+  // Barra corpo vazio ou malformado (ex.: sem Content-Type JSON): não haveria nada a salvar.
+  if (erros.length === 0 && Object.values(sensores).every((v) => v === null)) {
+    erros.push('nenhum sensor enviou valor: a leitura precisa de ao menos um sensor funcionando');
   }
 
   const composteiraId = dados.composteira_id ?? composteiraPadrao;
@@ -122,10 +145,7 @@ export function validarLeitura(
     valida: true,
     leitura: {
       composteira_id: composteiraId as number,
-      temperatura_ambiente: dados.temperatura_ambiente as number,
-      umidade_ambiente: dados.umidade_ambiente as number,
-      temperatura_composteira: dados.temperatura_composteira as number,
-      gas_amonia_raw: dados.gas_amonia_raw as number,
+      ...sensores,
       ...(wifiRssi !== undefined ? { wifi_rssi: wifiRssi } : {}),
       ...(lidoEm !== undefined ? { lido_em: lidoEm } : {}),
     },

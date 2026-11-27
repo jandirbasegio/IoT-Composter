@@ -3,6 +3,12 @@
 # falha (SSL -29312); no http a chave x-api-key viaja sem criptografia.
 # Troque o dominio pelo seu, igual ao do .bat.
 version: 3
+# Sem a tela do ngrok (que mostra anuncios no topo): a janela do .bat exibe so avisos e erros.
+# O trafego continua visivel no painel do ngrok em http://127.0.0.1:4040
+agent:
+  console_ui: false
+  log: stdout
+  log_level: warn
 endpoints:
   - name: api-https
     url: https://schnapps-unmolded-duckling.ngrok-free.dev

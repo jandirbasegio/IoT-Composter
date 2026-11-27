@@ -2,14 +2,16 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { pool } from '../config/db.js';
 import { RegraNegocioError } from '../errors.js';
 import { consultaLeituras, type FiltroLeituras } from '../utils/filtroLeituras.js';
+import { comNivelGas } from '../utils/gas.js';
 import { comQualidadeWifi } from '../utils/wifi.js';
 
+/** Nos sensores, null = sem leitura (sensor com problema ou desconectado; o ESP32 mandou vazio). */
 export interface Leitura {
   composteira_id: number;
-  temperatura_ambiente: number;
-  umidade_ambiente: number;
-  temperatura_composteira: number;
-  gas_amonia_raw: number;
+  temperatura_ambiente: number | null;
+  umidade_ambiente: number | null;
+  temperatura_composteira: number | null;
+  gas_amonia_raw: number | null;
   /** Intensidade do sinal Wi-Fi em dBm (negativo; mais perto de 0 = melhor). Ausente = não informado. */
   wifi_rssi?: number;
   /** Momento em que o sensor leu, em segundos desde 1970. Ausente = horário de chegada. */
@@ -58,5 +60,7 @@ export async function salvarLeitura(l: Leitura): Promise<ResultadoSalvar> {
 export async function buscarLeituras(filtro: FiltroLeituras) {
   const { sql, params } = consultaLeituras(filtro);
   const [rows] = await pool.query<RowDataPacket[]>(sql, params);
-  return rows.map((r) => comQualidadeWifi(r as RowDataPacket & { wifi_rssi?: number | null }));
+  return rows.map((r) =>
+    comNivelGas(comQualidadeWifi(r as RowDataPacket & { wifi_rssi?: number | null; gas_amonia_raw?: number | null })),
+  );
 }

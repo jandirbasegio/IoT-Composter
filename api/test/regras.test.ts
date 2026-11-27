@@ -13,6 +13,7 @@ import {
   lerDiasEmAndamento,
 } from '../src/utils/regrasCiclo.js';
 import { chaveValida } from '../src/middleware/autenticacao.js';
+import { comNivelGas, nivelGas } from '../src/utils/gas.js';
 import { validarLeitura } from '../src/utils/validacaoLeitura.js';
 
 const DIA = 24 * 60 * 60;
@@ -23,7 +24,7 @@ function leitura(parcial: Partial<Leitura> = {}): Leitura {
     temperatura_ambiente: 26,
     umidade_ambiente: 60,
     temperatura_composteira: 55,
-    gas_amonia_raw: 500,
+    gas_amonia_raw: 20, // desprezível: não interfere nos testes de temperatura
     ...parcial,
   };
 }
@@ -41,15 +42,19 @@ describe('sanity check do DS18B20', () => {
     gas_amonia_raw: 500,
   });
 
-  test('rejeita exatamente 85.00 (reset por queda de energia)', () => {
-    assert.equal(validarLeitura(corpo(85)).valida, false);
-  });
-  test('rejeita 84.996, que o banco gravaria como 85.00', () => {
-    assert.equal(validarLeitura(corpo(84.996)).valida, false);
-  });
-  test('rejeita -127.00 (sensor desconectado)', () => {
-    assert.equal(validarLeitura(corpo(-127)).valida, false);
-  });
+  // Códigos de falha: a temperatura da leira fica sem leitura e os outros sensores são salvos.
+  const semTemperatura = (t: number) => {
+    const r = validarLeitura(corpo(t));
+    assert.equal(r.valida, true);
+    if (r.valida) {
+      assert.equal(r.leitura.temperatura_composteira, null);
+      assert.equal(r.leitura.temperatura_ambiente, 26);
+      assert.equal(r.leitura.gas_amonia_raw, 500);
+    }
+  };
+  test('exatamente 85.00 (reset por queda de energia) vira sem leitura', () => semTemperatura(85));
+  test('84.996, que o banco gravaria como 85.00, vira sem leitura', () => semTemperatura(84.996));
+  test('-127.00 (sensor desconectado) vira sem leitura', () => semTemperatura(-127));
   test('aceita 84.99 e 85.01 (limites do range válido)', () => {
     assert.equal(validarLeitura(corpo(84.99)).valida, true);
     assert.equal(validarLeitura(corpo(85.01)).valida, true);
@@ -67,6 +72,67 @@ describe('sanity check do DS18B20', () => {
   test('rejeita composteira_id inválido', () => {
     assert.equal(validarLeitura({ ...corpo(50), composteira_id: 'a' }).valida, false);
     assert.equal(validarLeitura({ ...corpo(50), composteira_id: 0 }).valida, false);
+  });
+});
+
+describe('sensor sem leitura (campo vazio)', () => {
+  const completo = {
+    temperatura_ambiente: 26,
+    umidade_ambiente: 60,
+    temperatura_composteira: 58,
+    gas_amonia_raw: 500,
+  };
+
+  test('null, "" ou campo ausente viram null só naquele sensor', () => {
+    for (const vazio of [null, '', '  ']) {
+      const r = validarLeitura({ ...completo, umidade_ambiente: vazio });
+      assert.equal(r.valida, true);
+      if (r.valida) {
+        assert.equal(r.leitura.umidade_ambiente, null);
+        assert.equal(r.leitura.temperatura_composteira, 58);
+      }
+    }
+    const { gas_amonia_raw: _gas, ...semGas } = completo;
+    const r = validarLeitura(semGas);
+    assert.equal(r.valida && r.leitura.gas_amonia_raw, null);
+  });
+  test('0 continua sendo um valor medido, não sensor vazio', () => {
+    const r = validarLeitura({ ...completo, temperatura_ambiente: 0, gas_amonia_raw: 0 });
+    assert.equal(r.valida && r.leitura.temperatura_ambiente, 0);
+    assert.equal(r.valida && r.leitura.gas_amonia_raw, 0);
+  });
+  test('texto que não é número continua recusado', () => {
+    assert.equal(validarLeitura({ ...completo, temperatura_composteira: 'erro' }).valida, false);
+  });
+  test('recusa leitura sem nenhum sensor (corpo vazio ou todos sem leitura)', () => {
+    assert.equal(validarLeitura({}).valida, false);
+    assert.equal(
+      validarLeitura({
+        temperatura_ambiente: null,
+        umidade_ambiente: '',
+        temperatura_composteira: -127,
+        gas_amonia_raw: null,
+      }).valida,
+      false,
+    );
+  });
+  test('sem a temperatura da leira, nenhum alerta de temperatura; o gás continua valendo', () => {
+    const ativa = { status: 'ATIVA' as const, segundosDesdeFechamento: 30 * DIA };
+    const a = avaliarLeitura(leitura({ temperatura_composteira: null, gas_amonia_raw: 1900 }), ativa);
+    assert.deepEqual(a.map((x) => x.codigo), ['GAS_CRITICO']);
+  });
+  test('sem o gás, os alertas de temperatura continuam valendo', () => {
+    const ativa = { status: 'ATIVA' as const, segundosDesdeFechamento: 30 * DIA };
+    const a = avaliarLeitura(leitura({ temperatura_composteira: 75, gas_amonia_raw: null }), ativa);
+    assert.deepEqual(a.map((x) => x.codigo), ['TEMP_CRITICA']);
+  });
+  test('na maturação, sem a temperatura do ar não há alerta de reativação', () => {
+    const maturacao = { status: 'MATURACAO' as const, segundosDesdeFechamento: 100 * DIA };
+    const sem = avaliarLeitura(leitura({ temperatura_composteira: 50, temperatura_ambiente: null }), maturacao);
+    assert.deepEqual(sem, []);
+    // Mas a combustão não depende do ar.
+    const fogo = avaliarLeitura(leitura({ temperatura_composteira: 82, temperatura_ambiente: null }), maturacao);
+    assert.deepEqual(fogo.map((x) => x.codigo), ['TEMP_COMBUSTAO']);
   });
 });
 
@@ -110,13 +176,35 @@ describe('motor de alertas', () => {
     assert.deepEqual(a.map((x) => x.codigo), ['TEMP_CRITICA']);
     assert.equal(a[0]?.ignoraAntiSpam, undefined);
   });
-  test('amônia continua com os mesmos limiares e tipo próprio', () => {
+  test('amônia segue as faixas calibradas na leira e tem tipo próprio', () => {
     const ctx = { status: 'ATIVA' as const, segundosDesdeFechamento: DIA };
-    const medio = avaliarLeitura(leitura({ gas_amonia_raw: 1000 }), ctx);
-    const critico = avaliarLeitura(leitura({ gas_amonia_raw: 1801 }), ctx);
+    const medio = avaliarLeitura(leitura({ gas_amonia_raw: 80 }), ctx);
+    const critico = avaliarLeitura(leitura({ gas_amonia_raw: 130 }), ctx);
     assert.deepEqual(medio.map((x) => [x.codigo, x.tipo]), [['GAS_MEDIO', 'AMONIA']]);
     assert.deepEqual(critico.map((x) => x.codigo), ['GAS_CRITICO']);
-    assert.deepEqual(avaliarLeitura(leitura({ gas_amonia_raw: 999 }), ctx), []);
+    // A média medida com bastante gás (140) é extremamente alta.
+    assert.deepEqual(avaliarLeitura(leitura({ gas_amonia_raw: 140 }), ctx).map((x) => x.codigo), ['GAS_CRITICO']);
+    // Baixo e desprezível não alertam.
+    assert.deepEqual(avaliarLeitura(leitura({ gas_amonia_raw: 79 }), ctx), []);
+    assert.deepEqual(avaliarLeitura(leitura({ gas_amonia_raw: 10 }), ctx), []);
+  });
+});
+
+describe('níveis do gás (MQ-135)', () => {
+  test('classifica nas faixas: desprezível < 40, baixo 40 a 79, médio 80 a 129, crítico >= 130', () => {
+    assert.equal(nivelGas(0), 'DESPREZIVEL');
+    assert.equal(nivelGas(39), 'DESPREZIVEL');
+    assert.equal(nivelGas(40), 'BAIXO');
+    assert.equal(nivelGas(79), 'BAIXO');
+    assert.equal(nivelGas(80), 'MEDIO');
+    assert.equal(nivelGas(129), 'MEDIO');
+    assert.equal(nivelGas(130), 'CRITICO');
+    assert.equal(nivelGas(4095), 'CRITICO');
+  });
+  test('a linha do banco ganha gas_nivel (null com o sensor sem leitura)', () => {
+    assert.equal(comNivelGas({ gas_amonia_raw: 140 }).gas_nivel, 'CRITICO');
+    assert.equal(comNivelGas({ gas_amonia_raw: 20 }).gas_nivel, 'DESPREZIVEL');
+    assert.equal(comNivelGas({ gas_amonia_raw: null }).gas_nivel, null);
   });
 });
 

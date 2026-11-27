@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { colors, shadow } from '../theme';
 import type { Leitura } from '../types';
 import { formatarHora } from '../utils/datas';
-import { formatarDataHora, statusGas, statusTemperatura } from '../utils/status';
+import { formatarDataHora, formatarSensor, statusGas, statusTemperatura } from '../utils/status';
 
 interface Props {
   leitura: Leitura;
@@ -12,7 +12,7 @@ interface Props {
 
 export function LeituraItem({ leitura, somenteHora = false }: Props) {
   const temp = statusTemperatura(leitura.temperaturaComposteira);
-  const gas = statusGas(leitura.gasAmoniaRaw);
+  const gas = statusGas(leitura);
   return (
     <View style={styles.linha}>
       <View style={[styles.ponto, { backgroundColor: temp.cor }]} />
@@ -21,12 +21,15 @@ export function LeituraItem({ leitura, somenteHora = false }: Props) {
           {somenteHora ? formatarHora(leitura.dataHora) : formatarDataHora(leitura.dataHora)}
         </Text>
         <Text style={styles.detalhe}>
-          Ambiente {leitura.temperaturaAmbiente.toFixed(1)}° · {leitura.umidadeAmbiente.toFixed(0)}% umid.
+          Ambiente {formatarSensor(leitura.temperaturaAmbiente, 1)}° · {formatarSensor(leitura.umidadeAmbiente, 0)}%
+          umid.
         </Text>
       </View>
       <View style={styles.valores}>
-        <Text style={[styles.principal, { color: temp.cor }]}>{leitura.temperaturaComposteira.toFixed(1)}°C</Text>
-        <Text style={[styles.gas, { color: gas.cor }]}>NH₃ {leitura.gasAmoniaRaw}</Text>
+        <Text style={[styles.principal, { color: temp.cor }]}>
+          {leitura.temperaturaComposteira === null ? temp.rotulo : `${leitura.temperaturaComposteira.toFixed(1)}°C`}
+        </Text>
+        <Text style={[styles.gas, { color: gas.cor }]}>NH₃ {formatarSensor(leitura.gasAmoniaRaw, 0)}</Text>
       </View>
     </View>
   );

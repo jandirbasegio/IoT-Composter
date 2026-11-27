@@ -36,17 +36,17 @@ Ele tem a forma `algo-aleatorio.ngrok-free.app` (ou `.ngrok-free.dev`). **Anote-
    API_KEY=COLE_A_CHAVE_AQUI
    ```
    Sem a chave a API fica **aberta para quem descobrir o endereço**. Não pule este passo.
-3. Compile a API (uma vez, e de novo depois de cada atualização):
+3. Instale as dependências da API (uma vez, e de novo quando o `package.json` mudar):
    ```powershell
    cd api
    pnpm install
-   pnpm build
    ```
-4. Garanta que o MySQL está rodando e que as migrações `init` a `06` foram aplicadas.
+   Não precisa compilar: o `.bat` roda `pnpm build` toda vez que inicia, então sempre sobe a versão atual do código.
+4. Garanta que o MySQL está rodando e que todas as migrações de `api\sql` foram aplicadas (de `init` até a mais recente, na ordem do README).
 
 ## 4. Subir tudo
 1. Troque o domínio pelo seu em `deploy\ngrok\endpoints.yml` (nas duas linhas `url:`) e em `deploy\ngrok\iniciar-composteira.bat`.
-2. Dê dois cliques no arquivo. Ele inicia a API (janela minimizada) e depois o túnel, com **dois endpoints** no mesmo domínio: `https://` para o app e `http://` para o ESP32.
+2. Dê dois cliques no arquivo. Ele fecha o que ficou de uma execução anterior, compila o código e, numa janela só, abre o túnel com **dois endpoints** no mesmo domínio (`https://` para o app e `http://` para o ESP32) e inicia a API. A janela mostra cada requisição com o código da resposta (`201 Created  POST /api/leituras`, `401 Unauthorized`...) e os avisos e erros do túnel. A tela do próprio ngrok fica desligada em `endpoints.yml`, porque ela exibe anúncios; o tráfego detalhado continua em `http://127.0.0.1:4040`. Fechar a janela desliga a API e o túnel. Depois de atualizar o código, basta fechar a janela e rodar o arquivo de novo.
 3. Teste de **outra rede** (o celular no 4G, por exemplo):
    ```bash
    curl https://SEU-DOMINIO.ngrok-free.app/health

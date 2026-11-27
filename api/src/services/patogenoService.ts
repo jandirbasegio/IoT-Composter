@@ -22,7 +22,8 @@ export interface ResumoJanela {
 
 /**
  * Time-at-temperature: a janela inteira precisa estar coberta por leituras, todas acima do
- * limite e sem buracos de telemetria maiores que a tolerância. Função pura.
+ * limite e sem buracos de telemetria maiores que a tolerância. Leituras sem a temperatura da
+ * leira (sensor com problema) não entram: o tempo sem medição conta como buraco. Função pura.
  */
 export function janelaCumpreSelo(
   r: ResumoJanela,
@@ -49,6 +50,7 @@ async function resumirJanela(composteiraId: number): Promise<ResumoJanela> {
                 TIMESTAMPDIFF(SECOND, LAG(data_hora) OVER (ORDER BY data_hora, id), data_hora) AS lacuna_s
            FROM leituras_sensores
           WHERE composteira_id = ? AND data_hora >= NOW() - INTERVAL ${PATOGENOS_JANELA_HORAS} HOUR
+            AND temperatura_composteira IS NOT NULL
        ) x`,
     [PATOGENOS_TEMP_MIN_C, composteiraId],
   );

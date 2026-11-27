@@ -78,13 +78,17 @@ function paraCiclo(c: CicloResponse): Ciclo {
   };
 }
 
+/** Sensor sem leitura continua null (Number(null) daria 0, um valor medido falso). */
+const numeroOuNulo = (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v));
+
 function paraLeitura(l: LeituraResponse): Leitura {
   return {
     id: l.id,
-    temperaturaAmbiente: Number(l.temperatura_ambiente),
-    umidadeAmbiente: Number(l.umidade_ambiente),
-    temperaturaComposteira: Number(l.temperatura_composteira),
-    gasAmoniaRaw: l.gas_amonia_raw,
+    temperaturaAmbiente: numeroOuNulo(l.temperatura_ambiente),
+    umidadeAmbiente: numeroOuNulo(l.umidade_ambiente),
+    temperaturaComposteira: numeroOuNulo(l.temperatura_composteira),
+    gasAmoniaRaw: numeroOuNulo(l.gas_amonia_raw),
+    gasNivel: l.gas_nivel ?? null,
     dataHora: new Date(l.data_hora),
     wifiRssi: l.wifi_rssi ?? null,
     wifiQualidade: l.wifi_qualidade ?? null,

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import cors from 'cors';
 import express from 'express';
 import { exigirChave } from './middleware/autenticacao.js';
+import { logRequisicoes } from './middleware/logRequisicoes.js';
 import routes from './routes/index.js';
 
 const CHAVE_TAMANHO_MIN = 16;
@@ -16,6 +17,8 @@ if (apiKey === undefined) {
 
 const app = express();
 
+// Primeiro de tudo, para registrar também as respostas 401 (sem chave) e 400 (JSON inválido).
+app.use(logRequisicoes);
 app.use(cors());
 app.use(express.json());
 

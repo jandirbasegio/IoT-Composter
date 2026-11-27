@@ -7,6 +7,7 @@ import {
   TEMP_COMBUSTAO_C,
 } from '../config/regras.js';
 import { enviarPush } from '../utils/expoPush.js';
+import { nivelGas } from '../utils/gas.js';
 import type { Leitura } from './leituraService.js';
 import { listarTokens } from './tokenService.js';
 
@@ -46,7 +47,9 @@ export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
   const gas = l.gas_amonia_raw;
   const aquecida = ctx.segundosDesdeFechamento > JANELA_AQUECIMENTO_DIAS * SEGUNDOS_DIA;
 
-  if (temp > TEMP_COMBUSTAO_C) {
+  if (temp === null) {
+    // Sensor da leira sem leitura: nenhuma regra de temperatura até ele voltar a medir.
+  } else if (temp > TEMP_COMBUSTAO_C) {
     // GLOBAL: vale em qualquer fase e sobrescreve as regras de temperatura de cada uma (na
     // ATIVA substitui o superaquecimento; na MATURACAO, a reativação). Ignora o anti-spam.
     alertas.push({
@@ -60,7 +63,9 @@ export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
   } else if (ctx.status === 'MATURACAO') {
     // Na maturação as demais regras de temperatura da fase ATIVA não valem: a leira deve estar
     // esfriando. O único sinal é ela voltar a aquecer em relação ao ambiente.
-    if (temp - l.temperatura_ambiente >= MATURACAO_DELTA_REATIVACAO_C) {
+    // Sem a temperatura do ar (DHT22 sem leitura) não há com o que comparar.
+    const ar = l.temperatura_ambiente;
+    if (ar !== null && temp - ar >= MATURACAO_DELTA_REATIVACAO_C) {
       alertas.push({
         codigo: 'MATURACAO_REATIVADA',
         tipo: 'TEMPERATURA',
@@ -97,7 +102,9 @@ export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
     });
   }
 
-  if (gas > 1800) {
+  // Faixas em GAS_NIVEIS (regras.ts). Sem leitura (null), nenhuma regra de gás.
+  const nivel = gas === null ? null : nivelGas(gas);
+  if (nivel === 'CRITICO') {
     alertas.push({
       codigo: 'GAS_CRITICO',
       tipo: 'AMONIA',
@@ -105,7 +112,7 @@ export function avaliarLeitura(l: Leitura, ctx: ContextoAvaliacao): Alerta[] {
       title: 'Alerta Crítico: Decomposição Anaeróbica!',
       body: 'Alto nível de gases! A leira compactou. Revire completamente para oxigenar e incorpore mais serragem à mistura.',
     });
-  } else if (gas >= 1000) {
+  } else if (nivel === 'MEDIO') {
     alertas.push({
       codigo: 'GAS_MEDIO',
       tipo: 'AMONIA',
